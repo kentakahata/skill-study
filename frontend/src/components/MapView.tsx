@@ -26,6 +26,7 @@ import { Button, Dialog } from './Dialog'
 import { LinkEdge } from './LinkEdge'
 import { DRAFT_ID, MapActionsContext, type MapActions, type TopicFlowNode } from './mapContext'
 import { TopicNode } from './TopicNode'
+import { TopicPanel } from './panel/TopicPanel'
 
 const nodeTypes = { topic: TopicNode }
 const edgeTypes = { link: LinkEdge }
@@ -237,6 +238,15 @@ function MapCanvas({ workspaceId, map, layout, updateMap, updateLayout, onError 
   }, [builtEdges])
 
   const onNodesChange = useCallback<OnNodesChange<TopicFlowNode>>((changes) => setNodes((n) => changes.applyTo(n)), [])
+
+  // The side panel follows the selected topic and stays open on the last one
+  // (clicking the empty map does not close it; its X button does).
+  const [panelTopicId, setPanelTopicId] = useState<string | null>(null)
+  useEffect(() => {
+    const selected = nodes.filter((n) => n.selected)
+    const only = selected.length === 1 ? selected[0] : undefined
+    if (only && (only.data.kind === 'topic' || only.data.kind === 'category')) setPanelTopicId(only.id)
+  }, [nodes])
   const onEdgesChange = useCallback<OnEdgesChange<Edge>>((changes) => setEdges((e) => changes.applyTo(e)), [])
 
   // ---- Actions ---------------------------------------------------------------
@@ -474,8 +484,21 @@ function MapCanvas({ workspaceId, map, layout, updateMap, updateLayout, onError 
   const deleteChildren = toDelete ? (childCount.get(toDelete.id) ?? 0) : 0
   const deleteParentTitle = toDelete?.parent ? topicsById.get(toDelete.parent)?.title : map.name
 
+  const panelTopic = panelTopicId ? topicsById.get(panelTopicId) : undefined
+  const panelPath = useMemo(() => {
+    const path: string[] = []
+    const seen = new Set<string>()
+    for (let p = panelTopic?.parent; p && !seen.has(p); p = topicsById.get(p)?.parent) {
+      seen.add(p)
+      path.unshift(topicsById.get(p)?.title ?? p)
+    }
+    return path
+  }, [panelTopic, topicsById])
+
   return (
     <MapActionsContext.Provider value={actions}>
+      <div className="flex h-full">
+      <div className="relative h-full min-w-0 flex-1">
       <ReactFlow<TopicFlowNode, Edge>
         nodes={nodes}
         edges={edges}
@@ -544,6 +567,18 @@ function MapCanvas({ workspaceId, map, layout, updateMap, updateLayout, onError 
           </p>
         </Panel>
       </ReactFlow>
+      </div>
+
+      {panelTopic && (
+        <TopicPanel
+          workspaceId={workspaceId}
+          topicId={panelTopic.id}
+          title={panelTopic.title}
+          path={panelPath}
+          onClose={() => setPanelTopicId(null)}
+        />
+      )}
+      </div>
 
       {toDelete && (
         <Dialog

@@ -31,7 +31,53 @@ func Handler(s *store.Store) http.Handler {
 	mux.HandleFunc("PUT /api/workspaces/{ws}/map", a.saveMap)
 	mux.HandleFunc("PUT /api/workspaces/{ws}/layout", a.saveLayout)
 	mux.HandleFunc("POST /api/workspaces/{ws}/topics/{topic}/trash", a.trashTopic)
+	mux.HandleFunc("GET /api/workspaces/{ws}/topics/{topic}/files", a.getTopicFiles)
+	mux.HandleFunc("PUT /api/workspaces/{ws}/topics/{topic}/files/{name}", a.saveTopicFile)
+	mux.HandleFunc("GET /api/images/{path...}", a.image)
 	return mux
+}
+
+func (a *API) getTopicFiles(w http.ResponseWriter, r *http.Request) {
+	files, err := a.store.ReadTopicFiles(r.PathValue("ws"), r.PathValue("topic"))
+	if err != nil {
+		writeError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, files)
+}
+
+func (a *API) saveTopicFile(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		Text        string `json:"text"`
+		BaseVersion string `json:"baseVersion"`
+		Force       bool   `json:"force"`
+	}
+	if err := json.NewDecoder(io.LimitReader(r.Body, maxBody)).Decode(&req); err != nil {
+		writeError(w, &store.ValidationError{Msg: "corpo inválido"})
+		return
+	}
+	version, err := a.store.WriteTopicFile(r.PathValue("ws"), r.PathValue("topic"), r.PathValue("name"), req.Text, req.BaseVersion, req.Force)
+	var conflict *store.ConflictError
+	if errors.As(err, &conflict) {
+		writeJSON(w, http.StatusConflict, map[string]any{"error": err.Error(), "current": conflict.Current})
+		return
+	}
+	if err != nil {
+		writeError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]string{"version": version})
+}
+
+func (a *API) image(w http.ResponseWriter, r *http.Request) {
+	p, err := a.store.ImagePath(r.PathValue("path"))
+	if err != nil {
+		writeError(w, err)
+		return
+	}
+	// SVGs opened directly must not run scripts.
+	w.Header().Set("Content-Security-Policy", "sandbox")
+	http.ServeFile(w, r, p)
 }
 
 func (a *API) config(w http.ResponseWriter, r *http.Request) {
