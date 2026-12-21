@@ -15,6 +15,93 @@ body {
   font-family: var(--font-sans);
 }
 
+/* Study text: reading view and notes editor share these styles */
+.md {
+  @apply text-[14px] leading-relaxed text-slate-700;
+  overflow-wrap: break-word;
+}
+.md > :first-child {
+  margin-top: 0;
+}
+.md h1 {
+  @apply mt-6 mb-3 text-xl font-semibold tracking-tight text-slate-900;
+}
+.md h2 {
+  @apply mt-6 mb-2 text-[17px] font-semibold tracking-tight text-slate-900;
+}
+.md h3 {
+  @apply mt-5 mb-2 text-[15px] font-semibold text-slate-800;
+}
+.md h4 {
+  @apply mt-4 mb-1.5 font-semibold text-slate-800;
+}
+.md p {
+  @apply my-2.5;
+}
+.md ul,
+.md ol {
+  @apply my-2.5 pl-5;
+}
+.md ul {
+  list-style: disc;
+}
+.md ol {
+  list-style: decimal;
+}
+.md li {
+  @apply my-1;
+}
+.md li > p {
+  @apply my-0;
+}
+.md li::marker {
+  @apply text-violet-400;
+}
+.md a {
+  @apply text-violet-600 underline decoration-violet-300 underline-offset-2 hover:decoration-violet-600;
+}
+.md strong {
+  @apply font-semibold text-slate-900;
+}
+.md blockquote {
+  @apply my-3 border-l-3 border-violet-200 pl-3.5 text-slate-600 italic;
+}
+.md code {
+  @apply rounded bg-slate-100 px-1 py-0.5 font-mono text-[12.5px] text-violet-700;
+}
+.md pre {
+  @apply my-3 overflow-x-auto rounded-xl bg-slate-900 px-4 py-3 text-[12.5px] leading-relaxed text-slate-100;
+}
+.md pre code {
+  @apply bg-transparent p-0 text-inherit;
+}
+.md hr {
+  @apply my-5 border-slate-200;
+}
+.md img {
+  @apply my-3 max-w-full rounded-lg border border-slate-200;
+}
+.md .md-table {
+  @apply my-3 overflow-x-auto;
+}
+.md table {
+  @apply w-full border-collapse text-[13px];
+}
+.md th,
+.md td {
+  @apply border border-slate-200 px-2.5 py-1.5 text-left align-top;
+}
+.md th {
+  @apply bg-slate-50 font-semibold text-slate-800;
+}
+
+.notes-editor {
+  @apply min-h-[320px] rounded-lg border border-slate-200 px-3.5 py-3 outline-none transition;
+}
+.notes-editor:focus {
+  @apply border-violet-300 ring-3 ring-violet-100;
+}
+
 /* React Flow adjustments */
 .react-flow__handle {
   width: 9px;
