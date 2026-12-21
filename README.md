@@ -34,6 +34,8 @@ Testes do backend: `cd backend; go test ./...`
 ## Dados
 
 Tudo fica em `knowledge/` (outra pasta: `go run ./cmd/skillstudy -data <pasta>`).
+Essa pasta não vai para o repositório (`.gitignore`): os estudos ficam só no seu PC.
+Num clone novo ela é criada vazia na primeira execução.
 
 ```text
 knowledge/
