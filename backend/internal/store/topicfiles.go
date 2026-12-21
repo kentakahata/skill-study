@@ -112,7 +112,7 @@ func (s *Store) WriteTopicFile(wsID, topicID, name, text, baseVersion string, fo
 		return "", &ConflictError{Current: current}
 	}
 	data := []byte(text)
-	if err := writeAtomic(p, data); err != nil {
+	if err := s.writeFile(p, data); err != nil {
 		return "", err
 	}
 	return versionOf(data), nil

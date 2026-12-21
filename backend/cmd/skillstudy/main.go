@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"time"
 
 	"skillstudy/internal/api"
 	"skillstudy/internal/store"
@@ -25,9 +26,16 @@ func main() {
 	if err := s.EnsureAll(); err != nil {
 		log.Fatalf("erro ao preparar os tópicos: %v", err)
 	}
+	if err := s.InstallGuides(); err != nil {
+		log.Printf("aviso: não foi possível instalar os guias para IA: %v", err)
+	}
+
+	// Reflect edits made by AI tools or by hand while the app is open.
+	hub := api.NewHub()
+	go s.Watch(nil, time.Second, hub.Publish)
 
 	mux := http.NewServeMux()
-	mux.Handle("/api/", api.Handler(s))
+	mux.Handle("/api/", api.Handler(s, hub))
 	if info, err := os.Stat(*static); err == nil && info.IsDir() {
 		mux.Handle("/", spa(*static))
 		log.Printf("servindo o frontend de %s", *static)

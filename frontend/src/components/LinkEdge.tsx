@@ -1,6 +1,6 @@
 import { memo, useEffect, useRef, useState, type PointerEvent as ReactPointerEvent } from 'react'
 import { BaseEdge, EdgeLabelRenderer, useInternalNode, useReactFlow, type EdgeProps } from '@xyflow/react'
-import { Trash2 } from 'lucide-react'
+import { Check, Sparkles, Trash2 } from 'lucide-react'
 import { linkGeometry } from '../lib/floating'
 import type { XY } from '../lib/types'
 import { useMapActions, type LinkFlowEdge } from './mapContext'
@@ -75,9 +75,9 @@ export const LinkEdge = memo(function LinkEdge(props: EdgeProps<LinkFlowEdge>) {
         markerEnd={markerEnd}
         interactionWidth={18}
         style={{
-          stroke: selected ? '#6d28d9' : '#60a5fa',
+          stroke: selected ? '#6d28d9' : data.suggested ? '#a78bfa' : '#60a5fa',
           strokeWidth: selected ? 2 : 1.5,
-          strokeDasharray: '5 4',
+          strokeDasharray: data.suggested ? '2 4' : '5 4',
         }}
       />
       <EdgeLabelRenderer>
@@ -92,6 +92,16 @@ export const LinkEdge = memo(function LinkEdge(props: EdgeProps<LinkFlowEdge>) {
             />
             <div className="nodrag nopan absolute" style={at(28)}>
               <div className="flex items-center gap-1 rounded-lg border border-violet-200 bg-white p-1 shadow-md">
+                {data.suggested && (
+                  <button
+                    title="Aceitar a conexão sugerida pela IA"
+                    onMouseDown={(e) => e.preventDefault()}
+                    onClick={() => actions.acceptLink(data.index)}
+                    className="flex items-center gap-1 rounded-md bg-violet-600 px-1.5 py-0.5 text-[11px] font-medium whitespace-nowrap text-white hover:bg-violet-700"
+                  >
+                    <Check size={12} /> Aceitar
+                  </button>
+                )}
                 <input
                   value={text}
                   placeholder="Descrever relação"
@@ -105,7 +115,7 @@ export const LinkEdge = memo(function LinkEdge(props: EdgeProps<LinkFlowEdge>) {
                   className="w-36 px-1.5 text-xs text-slate-700 outline-none"
                 />
                 <button
-                  title="Excluir conexão"
+                  title={data.suggested ? 'Descartar a sugestão' : 'Excluir conexão'}
                   onMouseDown={(e) => e.preventDefault()}
                   onClick={() => actions.deleteLinks([data.index])}
                   className="rounded-md p-1 text-slate-400 hover:bg-rose-50 hover:text-rose-600"
@@ -116,15 +126,18 @@ export const LinkEdge = memo(function LinkEdge(props: EdgeProps<LinkFlowEdge>) {
             </div>
           </>
         ) : (
-          label && (
+          (label || data.suggested) && (
             <div
-              className="nodrag nopan absolute cursor-move rounded-full border border-blue-100 bg-white px-2 py-0.5 text-[11px] whitespace-nowrap text-blue-600 shadow-sm"
+              className={`nodrag nopan absolute flex cursor-move items-center gap-1 rounded-full border bg-white px-2 py-0.5 text-[11px] whitespace-nowrap shadow-sm ${
+                data.suggested ? 'border-dashed border-violet-300 text-violet-600' : 'border-blue-100 text-blue-600'
+              }`}
               style={at()}
               title={handleTitle}
               onPointerDown={startDrag}
               onDoubleClick={resetBend}
             >
-              {label}
+              {data.suggested && <Sparkles size={11} />}
+              {label || 'sugestão'}
             </div>
           )
         )}

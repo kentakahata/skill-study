@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react'
-import { AlertTriangle, Check, ChevronRight, CloudOff, Loader2, Pencil, X } from 'lucide-react'
+import { AlertTriangle, Check, ChevronRight, CloudOff, Loader2, Pencil, Sparkles, X } from 'lucide-react'
 import type { TopicFileName } from '../../lib/api'
 import { useTopicFiles, type SaveStatus } from '../../lib/useTopicFiles'
 import { MarkdownEditor } from './MarkdownEditor'
@@ -20,6 +20,10 @@ interface Props {
   title: string
   /** Titles from the top-level topic down to the parent. */
   path: string[]
+  /** The topic was proposed by an AI tool and not accepted yet. */
+  suggested: boolean
+  onAccept: () => void
+  onReject: () => void
   onClose: () => void
 }
 
@@ -29,7 +33,7 @@ export function TopicPanel(props: Props) {
   return <PanelBody key={`${props.workspaceId}/${props.topicId}`} {...props} />
 }
 
-function PanelBody({ workspaceId, topicId, title, path, onClose }: Props) {
+function PanelBody({ workspaceId, topicId, title, path, suggested, onAccept, onReject, onClose }: Props) {
   const [tab, setTab] = useState<TopicFileName>(() => (localStorage.getItem(TAB_KEY) as TopicFileName) || 'content')
   const { files, loadError, status, conflicts, revision, edit, flush, resolveConflict } = useTopicFiles(workspaceId, topicId)
   const baseDir = `workspaces/${workspaceId}/topics/${topicId}/`
@@ -61,6 +65,19 @@ function PanelBody({ workspaceId, topicId, title, path, onClose }: Props) {
             <X size={17} />
           </button>
         </div>
+
+        {suggested && (
+          <div className="mt-3 flex items-center gap-2 rounded-xl border border-dashed border-violet-300 bg-violet-50/60 py-1.5 pr-1.5 pl-3 text-xs text-violet-800">
+            <Sparkles size={13} className="shrink-0" />
+            <span className="flex-1">Tópico sugerido pela IA</span>
+            <button onClick={onAccept} className="rounded-lg bg-violet-600 px-2.5 py-1 font-medium text-white hover:bg-violet-700">
+              Aceitar
+            </button>
+            <button onClick={onReject} className="rounded-lg px-2 py-1 font-medium text-violet-700 hover:bg-violet-100">
+              Descartar
+            </button>
+          </div>
+        )}
 
         <nav className="mt-4 flex items-center gap-5 border-b border-slate-100">
           {TABS.map((t) => (
@@ -97,10 +114,10 @@ function PanelBody({ workspaceId, topicId, title, path, onClose }: Props) {
               />
             )}
             {tab === 'notes' ? (
-              <NotesEditor key={revision} initial={files.notes.text} onChange={(md) => edit('notes', md)} />
+              <NotesEditor key={revision.notes} initial={files.notes.text} onChange={(md) => edit('notes', md)} />
             ) : (
               <MarkdownDoc
-                key={`${tab}-${revision}`}
+                key={`${tab}-${revision[tab]}`}
                 text={files[tab].text}
                 baseDir={baseDir}
                 onChange={(v) => edit(tab, v)}

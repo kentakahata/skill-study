@@ -13,6 +13,8 @@ export type TopicNodeData = {
   childCount: number
   collapsed: boolean
   editing: boolean
+  /** Proposed by an AI tool ("suggested": true in map.json), waiting for the user. */
+  suggested: boolean
 }
 
 export type LinkEdgeData = {
@@ -20,6 +22,7 @@ export type LinkEdgeData = {
   label: string
   /** Saved curve adjustment, from layout.json. */
   bend?: XY
+  suggested: boolean
 }
 
 export type TopicFlowNode = Node<TopicNodeData, 'topic'>
@@ -38,6 +41,11 @@ export interface MapActions {
   /** null returns the link to its automatic curve. */
   setLinkBend: (index: number, bend: XY | null) => void
   selectLink: (edgeId: string) => void
+  /** Keeps an AI suggestion (clears its "suggested" flag). */
+  acceptTopic: (id: string) => void
+  acceptLink: (index: number) => void
+  /** Discards a suggested topic: its folder goes to .trash, like a deletion. */
+  rejectTopic: (id: string) => void
 }
 
 export const MapActionsContext = createContext<MapActions | null>(null)

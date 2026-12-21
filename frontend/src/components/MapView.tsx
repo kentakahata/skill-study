@@ -16,7 +16,7 @@ import {
   type OnNodeDrag,
   type OnNodesChange,
 } from '@xyflow/react'
-import { Maximize2 } from 'lucide-react'
+import { AlertTriangle, Maximize2, Sparkles } from 'lucide-react'
 import { api } from '../lib/api'
 import { uniqueId } from '../lib/ids'
 import { autoLayout, nodeWidth } from '../lib/layout'
@@ -62,12 +62,14 @@ export function MapView({ workspaceId, onError }: Props) {
       layout={ws.layout}
       updateMap={ws.updateMap}
       updateLayout={ws.updateLayout}
+      syncError={ws.syncError}
       onError={onError}
     />
   )
 }
 
 interface CanvasProps extends Props {
+  syncError: string | null
   map: KnowledgeMap
   layout: Layout
   updateMap: (change: (m: KnowledgeMap) => KnowledgeMap) => Promise<boolean>
@@ -98,7 +100,13 @@ function withoutBends(l: Layout, keys: string[]): Layout {
 
 const round = (p: XY): XY => ({ x: Math.round(p.x), y: Math.round(p.y) })
 
-function MapCanvas({ workspaceId, map, layout, updateMap, updateLayout, onError }: CanvasProps) {
+function withoutSuggested<T extends Topic | Link>(item: T): T {
+  if (!item.suggested) return item
+  const { suggested: _s, ...rest } = item
+  return rest as T
+}
+
+function MapCanvas({ workspaceId, map, layout, updateMap, updateLayout, syncError, onError }: CanvasProps) {
   const rf = useReactFlow<TopicFlowNode, Edge>()
   const [editingId, setEditingId] = useState<string | null>(null)
   const [draft, setDraft] = useState<Draft | null>(null)
@@ -152,20 +160,49 @@ function MapCanvas({ workspaceId, map, layout, updateMap, updateLayout, onError 
   const autoPositions = useMemo(() => autoLayout(map.name, visibleTopics), [map.name, visibleTopics])
 
   const builtNodes = useMemo<TopicFlowNode[]>(() => {
+    // In free mode, topics without a saved position (for example, added by an
+    // AI tool) are placed to the right of their parent, below their siblings.
+    const placed = new Map<string, XY>()
+    const nextSlot = new Map<string, number>()
     const positionOf = (id: string): XY => {
-      if (layout.mode === 'free') {
-        if (id === DRAFT_ID && draft) return draft.position
-        const saved = layout.positions[id]
-        if (saved) return saved
+      if (layout.mode !== 'free') return autoPositions[id] ?? { x: 0, y: 0 }
+      if (id === DRAFT_ID && draft) return draft.position
+      const saved = layout.positions[id]
+      if (saved) return saved
+      const known = placed.get(id)
+      if (known) return known
+      const topic = topicsById.get(id)
+      if (!topic) return autoPositions[id] ?? { x: 0, y: 0 }
+      const parentId = topic.parent ?? ROOT_ID
+      placed.set(id, { x: 0, y: 0 }) // guards against cycles while resolving
+      const parent = positionOf(parentId)
+      const parentTitle = topic.parent ? (topicsById.get(topic.parent)?.title ?? '') : map.name
+      if (!nextSlot.has(parentId)) {
+        const ys = map.topics
+          .filter((t) => (t.parent ?? ROOT_ID) === parentId && layout.positions[t.id])
+          .map((t) => layout.positions[t.id].y)
+        nextSlot.set(parentId, ys.length ? Math.max(...ys) + 52 : parent.y)
       }
-      return autoPositions[id] ?? { x: 0, y: 0 }
+      const y = nextSlot.get(parentId)!
+      nextSlot.set(parentId, y + 52)
+      const p = { x: parent.x + nodeWidth(parentTitle, !topic.parent) + 70, y }
+      placed.set(id, p)
+      return p
     }
     const root: TopicFlowNode = {
       id: ROOT_ID,
       type: 'topic',
       position: positionOf(ROOT_ID),
       deletable: false,
-      data: { title: map.name, kind: 'root', width: nodeWidth(map.name, true), childCount: 0, collapsed: false, editing: false },
+      data: {
+        title: map.name,
+        kind: 'root',
+        width: nodeWidth(map.name, true),
+        childCount: 0,
+        collapsed: false,
+        editing: false,
+        suggested: false,
+      },
     }
     const topics = visibleTopics.map<TopicFlowNode>((t) => {
       const isDraft = t.id === DRAFT_ID
@@ -182,11 +219,12 @@ function MapCanvas({ workspaceId, map, layout, updateMap, updateLayout, onError 
           childCount: childCount.get(t.id) ?? 0,
           collapsed: collapsed.has(t.id),
           editing: editingId === t.id,
+          suggested: t.suggested === true,
         },
       }
     })
     return [root, ...topics]
-  }, [map.name, visibleTopics, layout.mode, layout.positions, autoPositions, draft, childCount, collapsed, editingId])
+  }, [map.name, map.topics, topicsById, visibleTopics, layout.mode, layout.positions, autoPositions, draft, childCount, collapsed, editingId])
 
   const builtEdges = useMemo<Edge[]>(() => {
     const visible = new Set(visibleTopics.map((t) => t.id))
@@ -209,7 +247,7 @@ function MapCanvas({ workspaceId, map, layout, updateMap, updateLayout, onError 
             source: l.from,
             target: l.to,
             markerEnd: LINK_MARKER,
-            data: { index, label: l.label ?? '', bend: layout.linkBends?.[linkKey(l)] },
+            data: { index, label: l.label ?? '', bend: layout.linkBends?.[linkKey(l)], suggested: l.suggested === true },
           }]
         : [],
     )
@@ -343,14 +381,34 @@ function MapCanvas({ workspaceId, map, layout, updateMap, updateLayout, onError 
         setNodes((ns) => ns.map((n) => (n.selected ? { ...n, selected: false } : n)))
         setEdges((es) => es.map((e) => (e.selected === (e.id === edgeId) ? e : { ...e, selected: e.id === edgeId })))
       },
+
+      acceptTopic: (id) =>
+        updateMap((m) => ({ ...m, topics: m.topics.map((t) => (t.id === id ? withoutSuggested(t) : t)) })),
+
+      acceptLink: (index) =>
+        updateMap((m) => ({ ...m, links: m.links.map((l, i) => (i === index ? withoutSuggested(l) : l)) })),
+
+      rejectTopic: (id) => {
+        const topic = mapRef.current.topics.find((t) => t.id === id)
+        if (topic) deleteTopicRef.current(topic)
+      },
     }),
     [rf, updateMap, updateLayout, setEditing],
   )
 
-  const confirmDelete = async () => {
+  const suggestionCount =
+    map.topics.filter((t) => t.suggested === true).length + map.links.filter((l) => l.suggested === true).length
+  const acceptAll = () =>
+    updateMap((m) => ({ ...m, topics: m.topics.map(withoutSuggested), links: m.links.map(withoutSuggested) }))
+
+  const confirmDelete = () => {
     const t = toDelete
     setToDelete(null)
-    if (!t) return
+    if (t) deleteTopic(t)
+  }
+
+  // Removes a topic from the map (children move up a level) and moves its folder to .trash.
+  const deleteTopic = async (t: Topic) => {
     const saved = await updateMap((m) => ({
       ...m,
       topics: m.topics.filter((x) => x.id !== t.id).map((x) => (x.parent === t.id ? withParent(x, t.parent) : x)),
@@ -364,6 +422,8 @@ function MapCanvas({ workspaceId, map, layout, updateMap, updateLayout, onError 
     })
     api.trashTopic(workspaceId, t.id).catch((e: Error) => onError(`Tópico removido do mapa, mas a pasta não foi movida: ${e.message}`))
   }
+  const deleteTopicRef = useRef(deleteTopic)
+  deleteTopicRef.current = deleteTopic
 
   const isValidConnection = useCallback<IsValidConnection>(
     (c) => c.source !== c.target && ![c.source, c.target].some((id) => id === ROOT_ID || id === DRAFT_ID),
@@ -532,6 +592,30 @@ function MapCanvas({ workspaceId, map, layout, updateMap, updateLayout, onError 
           <p className="text-xs text-slate-400">
             {map.topics.length} tópicos · {map.links.length} conexões
           </p>
+          {suggestionCount > 0 && (
+            <div
+              title="Tópicos e conexões tracejados foram sugeridos por uma IA. Selecione um para aceitar ou descartar."
+              className="mt-2 flex w-fit items-center gap-2 rounded-xl border border-violet-200 bg-white/90 py-1 pr-1 pl-2.5 text-xs whitespace-nowrap text-violet-700 shadow-sm backdrop-blur"
+            >
+              <Sparkles size={13} />
+              <span>{suggestionCount === 1 ? '1 sugestão da IA' : `${suggestionCount} sugestões da IA`}</span>
+              <button
+                onClick={acceptAll}
+                className="rounded-lg bg-violet-50 px-2 py-1 font-medium transition hover:bg-violet-100"
+              >
+                Aceitar todas
+              </button>
+            </div>
+          )}
+          {syncError && (
+            <div className="mt-2 max-w-md rounded-xl border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-900 shadow-sm">
+              <p className="mb-0.5 flex items-center gap-1.5 font-medium">
+                <AlertTriangle size={13} /> Uma alteração externa deixou o mapa inválido
+              </p>
+              <p>{syncError}</p>
+              <p className="mt-1 text-amber-700">O mapa mostra a última versão válida até o arquivo ser corrigido.</p>
+            </div>
+          )}
         </Panel>
 
         <Panel position="top-right">
@@ -575,6 +659,9 @@ function MapCanvas({ workspaceId, map, layout, updateMap, updateLayout, onError 
           topicId={panelTopic.id}
           title={panelTopic.title}
           path={panelPath}
+          suggested={panelTopic.suggested === true}
+          onAccept={() => actions.acceptTopic(panelTopic.id)}
+          onReject={() => actions.rejectTopic(panelTopic.id)}
           onClose={() => setPanelTopicId(null)}
         />
       )}

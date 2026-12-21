@@ -50,3 +50,24 @@ knowledge/
 - O `id` de um tópico é gerado do título na criação e **não muda** ao renomear.
 - Campos extras adicionados ao `map.json` são preservados pela interface.
 - Uma conexão pode apontar para outro espaço com `"to": "<espaço>:<tópico>"` (ainda não desenhada no mapa).
+
+## Usar com IA (Claude Code, ChatGPT, Gemini)
+
+Ao iniciar, o app coloca em `knowledge/` os guias para ferramentas de IA:
+
+- `AGENTS.md` — formato dos arquivos e regras (por exemplo: nunca alterar `notes.md`).
+  Para ChatGPT ou Gemini, envie esse arquivo junto com os que quer trabalhar.
+- `CLAUDE.md` — lido automaticamente pelo Claude Code (inclui o `AGENTS.md`).
+- `.claude/skills/estudar/` — skill de estudo do Claude Code.
+
+Exemplo: abra o Claude Code na pasta `knowledge` e peça
+"Desenvolva o tópico RAG do meu mapa de Inteligência Artificial".
+
+Com o app aberto, as alterações feitas pela IA aparecem sozinhas no mapa e no painel.
+Tópicos e conexões criados pela IA chegam como **sugestões** (`"suggested": true`,
+tracejados no mapa) para você aceitar ou descartar. Se uma edição externa deixar o
+`map.json` inválido, o app avisa e mantém a última versão válida.
+
+Os guias são atualizados pelo app enquanto tiverem a linha `skill-study:gerenciado`;
+apague essa linha de um guia para personalizá-lo sem que ele seja sobrescrito.
+Os modelos ficam em `backend/internal/store/guide/`.

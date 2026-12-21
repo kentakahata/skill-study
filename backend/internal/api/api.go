@@ -17,14 +17,16 @@ type API struct {
 	store *store.Store
 }
 
-// Handler returns the routes of the API.
-func Handler(s *store.Store) http.Handler {
+// Handler returns the routes of the API. Changes made outside the app are
+// streamed from hub at /api/events.
+func Handler(s *store.Store, hub *Hub) http.Handler {
 	a := &API{store: s}
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /api/health", func(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusOK, map[string]string{"status": "ok"})
 	})
 	mux.HandleFunc("GET /api/config", a.config)
+	mux.HandleFunc("GET /api/events", hub.serve)
 	mux.HandleFunc("GET /api/workspaces", a.listWorkspaces)
 	mux.HandleFunc("POST /api/workspaces", a.createWorkspace)
 	mux.HandleFunc("GET /api/workspaces/{ws}", a.getWorkspace)

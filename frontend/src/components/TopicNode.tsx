@@ -1,6 +1,6 @@
 import { memo, useEffect, useRef, useState } from 'react'
 import { Handle, NodeToolbar, Position, type NodeProps } from '@xyflow/react'
-import { ChevronLeft, Pencil, Plus, Trash2 } from 'lucide-react'
+import { Check, ChevronLeft, Pencil, Plus, Sparkles, Trash2, X } from 'lucide-react'
 import { nodeWidth } from '../lib/layout'
 import { useMapActions, type TopicFlowNode } from './mapContext'
 
@@ -43,6 +43,21 @@ export const TopicNode = memo(function TopicNode({ id, data, selected }: NodePro
     <div className="group relative">
       <NodeToolbar isVisible={selected && !data.editing} position={Position.Top} offset={8}>
         <div className="flex items-center gap-0.5 rounded-xl border border-slate-200 bg-white p-1 shadow-md">
+          {data.suggested && (
+            <>
+              <button
+                title="Aceitar a sugestão da IA"
+                onClick={() => actions.acceptTopic(id)}
+                className="flex items-center gap-1 rounded-lg bg-violet-600 px-2 py-1 text-xs font-medium text-white transition hover:bg-violet-700"
+              >
+                <Check size={13} /> Aceitar
+              </button>
+              <ToolbarButton title="Descartar a sugestão (vai para a lixeira)" danger onClick={() => actions.rejectTopic(id)}>
+                <X size={15} />
+              </ToolbarButton>
+              <span className="mx-0.5 h-5 w-px bg-slate-200" />
+            </>
+          )}
           <ToolbarButton title={isRoot ? 'Novo tópico (Tab)' : 'Novo subtópico (Tab)'} onClick={() => actions.addChild(id)}>
             <Plus size={15} />
           </ToolbarButton>
@@ -63,8 +78,10 @@ export const TopicNode = memo(function TopicNode({ id, data, selected }: NodePro
 
       <div
         style={{ width }}
-        title={data.title}
-        className={`flex items-center justify-center px-4 transition-shadow ${kindStyles[data.kind]} ${
+        title={data.suggested ? `${data.title} (sugerido pela IA)` : data.title}
+        className={`flex items-center justify-center gap-1.5 px-4 transition-shadow ${kindStyles[data.kind]} ${
+          data.suggested ? '!border-dashed !border-violet-400 !bg-violet-50/60 !text-violet-700 !shadow-none' : ''
+        } ${
           selected ? 'ring-2 ring-violet-400 ring-offset-2 ring-offset-slate-50' : ''
         }`}
       >
@@ -86,7 +103,10 @@ export const TopicNode = memo(function TopicNode({ id, data, selected }: NodePro
             className="nodrag nopan w-full bg-transparent text-center outline-none placeholder:text-slate-400"
           />
         ) : (
-          <span className="truncate">{data.title}</span>
+          <>
+            {data.suggested && <Sparkles size={12} className="shrink-0 text-violet-500" />}
+            <span className="truncate">{data.title}</span>
+          </>
         )}
       </div>
 

@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { api, type TopicFile, type TopicFileName } from './api'
+import { useFileEvents } from './events'
 
 const SAVE_DELAY = 800
 const NAMES: TopicFileName[] = ['content', 'notes', 'references']
@@ -13,15 +14,16 @@ const perFile = <T,>(value: T): PerFile<T> => ({ content: value, notes: value, r
  * Loads the three study files of a topic and saves edits automatically.
  * Each save carries the version the edit started from; if the file changed on
  * disk meanwhile (an AI tool edited it), nothing is overwritten and the
- * conflict is reported so the user decides.
+ * conflict is reported so the user decides. A file changed on disk while it
+ * has no unsaved edits is simply reloaded.
  */
 export function useTopicFiles(workspaceId: string, topicId: string) {
   const [files, setFiles] = useState<PerFile<TopicFile> | null>(null)
   const [loadError, setLoadError] = useState<string | null>(null)
   const [status, setStatus] = useState<PerFile<SaveStatus>>(perFile('saved'))
   const [conflicts, setConflicts] = useState<PerFile<TopicFile | null>>(perFile(null))
-  // Bumped when a file is replaced from disk, so editors reload their content.
-  const [revision, setRevision] = useState(0)
+  // Bumped when a file is replaced from disk, so its editor reloads the content.
+  const [revision, setRevision] = useState<PerFile<number>>(perFile(0))
 
   const text = useRef<PerFile<string>>(perFile(''))
   const version = useRef<PerFile<string>>(perFile(''))
@@ -29,6 +31,8 @@ export function useTopicFiles(workspaceId: string, topicId: string) {
   const inFlight = useRef<PerFile<Promise<void>>>(perFile(Promise.resolve()))
   const conflictsRef = useRef(conflicts)
   conflictsRef.current = conflicts
+  const statusRef = useRef(status)
+  statusRef.current = status
 
   useEffect(() => {
     let cancelled = false
@@ -48,8 +52,39 @@ export function useTopicFiles(workspaceId: string, topicId: string) {
     }
   }, [workspaceId, topicId])
 
-  const setStatusOf = (name: TopicFileName, value: SaveStatus) =>
+  const setStatusOf = (name: TopicFileName, value: SaveStatus) => {
+    statusRef.current = { ...statusRef.current, [name]: value }
     setStatus((prev) => (prev[name] === value ? prev : { ...prev, [name]: value }))
+  }
+
+  const replaceFromDisk = (name: TopicFileName, file: TopicFile) => {
+    text.current[name] = file.text
+    version.current[name] = file.version
+    setFiles((prev) => (prev ? { ...prev, [name]: file } : prev))
+    setRevision((r) => ({ ...r, [name]: r[name] + 1 }))
+  }
+
+  // Reflect changes made outside the app (for example, by Claude Code).
+  useFileEvents(async (events) => {
+    const changed = new Set<TopicFileName>()
+    for (const e of events) {
+      if (e.type === 'resync') NAMES.forEach((n) => changed.add(n))
+      if (e.type === 'file' && e.workspace === workspaceId && e.topic === topicId && NAMES.includes(e.file as TopicFileName))
+        changed.add(e.file as TopicFileName)
+    }
+    if (changed.size === 0) return
+    let data: PerFile<TopicFile>
+    try {
+      data = await api.getTopicFiles(workspaceId, topicId)
+    } catch {
+      return // topic removed or server offline; the map will catch up
+    }
+    for (const n of changed) {
+      if (data[n].version === version.current[n]) continue
+      // Unsaved edits are never replaced: the next save reports the conflict.
+      if (statusRef.current[n] === 'saved' && timers.current[n] === undefined) replaceFromDisk(n, data[n])
+    }
+  })
   const setConflictOf = (name: TopicFileName, value: TopicFile | null) =>
     setConflicts((prev) => (prev[name] === value ? prev : { ...prev, [name]: value }))
 
@@ -102,11 +137,8 @@ export function useTopicFiles(workspaceId: string, topicId: string) {
       if (choice === 'mine') {
         save(name, { force: true })
       } else {
-        text.current[name] = current.text
-        version.current[name] = current.version
-        setFiles((prev) => (prev ? { ...prev, [name]: current } : prev))
+        replaceFromDisk(name, current)
         setStatusOf(name, 'saved')
-        setRevision((r) => r + 1)
       }
     },
     [save],

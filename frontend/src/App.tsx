@@ -4,6 +4,7 @@ import { Sidebar } from './components/Sidebar'
 import { MapView } from './components/MapView'
 import { Button, Dialog } from './components/Dialog'
 import { api } from './lib/api'
+import { useFileEvents } from './lib/events'
 import type { WorkspaceInfo } from './lib/types'
 
 const ACTIVE_KEY = 'skillstudy.activeWorkspace'
@@ -31,6 +32,11 @@ export default function App() {
   useEffect(() => {
     refreshWorkspaces()
   }, [refreshWorkspaces])
+
+  // A workspace created or renamed outside the app (for example, by Claude Code).
+  useFileEvents((events) => {
+    if (events.some((e) => e.type === 'workspaces' || e.type === 'resync')) refreshWorkspaces()
+  })
 
   useEffect(() => {
     if (activeId) localStorage.setItem(ACTIVE_KEY, activeId)
