@@ -1,0 +1,49 @@
+import { createContext, useContext } from 'react'
+import type { Edge, Node } from '@xyflow/react'
+import type { XY } from '../lib/types'
+
+export const DRAFT_ID = '__draft__'
+
+export type TopicKind = 'root' | 'category' | 'topic' | 'draft'
+
+export type TopicNodeData = {
+  title: string
+  kind: TopicKind
+  width: number
+  childCount: number
+  collapsed: boolean
+  editing: boolean
+}
+
+export type LinkEdgeData = {
+  index: number
+  label: string
+  /** Saved curve adjustment, from layout.json. */
+  bend?: XY
+}
+
+export type TopicFlowNode = Node<TopicNodeData, 'topic'>
+export type LinkFlowEdge = Edge<LinkEdgeData, 'link'>
+
+/** Actions the custom nodes and edges call back into the map. */
+export interface MapActions {
+  startEditing: (id: string) => void
+  commitTitle: (id: string, title: string) => void
+  cancelEditing: (id: string) => void
+  addChild: (id: string) => void
+  requestDelete: (id: string) => void
+  toggleCollapse: (id: string) => void
+  setLinkLabel: (index: number, label: string) => void
+  deleteLinks: (indices: number[]) => void
+  /** null returns the link to its automatic curve. */
+  setLinkBend: (index: number, bend: XY | null) => void
+  selectLink: (edgeId: string) => void
+}
+
+export const MapActionsContext = createContext<MapActions | null>(null)
+
+export function useMapActions(): MapActions {
+  const ctx = useContext(MapActionsContext)
+  if (!ctx) throw new Error('MapActionsContext ausente')
+  return ctx
+}

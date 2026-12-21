@@ -1,0 +1,96 @@
+{
+  "mode": "free",
+  "positions": {
+    "_workspace": {
+      "x": 20,
+      "y": 338
+    },
+    "fundamentos": {
+      "x": 381,
+      "y": 641
+    },
+    "llms": {
+      "x": 652,
+      "y": 722
+    },
+    "tokens": {
+      "x": 652,
+      "y": 668
+    },
+    "context-window": {
+      "x": 619,
+      "y": 611
+    },
+    "multimodalidade": {
+      "x": 619,
+      "y": 560
+    },
+    "conhecimento": {
+      "x": 377,
+      "y": 425
+    },
+    "rag": {
+      "x": 652,
+      "y": 506
+    },
+    "embeddings": {
+      "x": 637,
+      "y": 452
+    },
+    "chunking": {
+      "x": 645,
+      "y": 398
+    },
+    "bancos-vetoriais": {
+      "x": 615,
+      "y": 344
+    },
+    "integracoes": {
+      "x": 381,
+      "y": 236
+    },
+    "apis": {
+      "x": 652,
+      "y": 290
+    },
+    "mcp": {
+      "x": 652,
+      "y": 236
+    },
+    "function-calling": {
+      "x": 615,
+      "y": 182
+    },
+    "sistemas-inteligentes": {
+      "x": 344,
+      "y": 74
+    },
+    "workflows": {
+      "x": 641,
+      "y": 128
+    },
+    "agents": {
+      "x": 652,
+      "y": 74
+    },
+    "multi-agents": {
+      "x": 630,
+      "y": 20
+    }
+  },
+  "collapsed": [],
+  "linkBends": {
+    "tokens->context-window": {
+      "x": 92,
+      "y": 13
+    },
+    "embeddings->rag": {
+      "x": 70,
+      "y": 21
+    },
+    "chunking->rag": {
+      "x": 90,
+      "y": -6
+    }
+  }
+}

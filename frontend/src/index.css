@@ -1,0 +1,37 @@
+@import "tailwindcss";
+
+@theme {
+  --font-sans: "Inter", "Segoe UI Variable", "Segoe UI", system-ui, -apple-system, sans-serif;
+}
+
+html,
+body,
+#root {
+  height: 100%;
+}
+
+body {
+  @apply bg-slate-50 text-slate-800 antialiased;
+  font-family: var(--font-sans);
+}
+
+/* React Flow adjustments */
+.react-flow__handle {
+  width: 9px;
+  height: 9px;
+  border: 2px solid white;
+  background: #a78bfa;
+  opacity: 0;
+  transition: opacity 120ms ease;
+}
+.react-flow__node:hover .react-flow__handle,
+.react-flow__node.selected .react-flow__handle,
+.react-flow.connecting .react-flow__handle {
+  opacity: 1;
+}
+.react-flow__controls {
+  @apply overflow-hidden rounded-xl border border-slate-200 shadow-sm;
+}
+.react-flow__controls-button {
+  @apply border-slate-100;
+}
