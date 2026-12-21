@@ -3,8 +3,8 @@ node_modules/
 frontend/dist/
 *.tsbuildinfo
 
-# Lixeira de tópicos excluídos (dados locais)
-knowledge/.trash/
+# Pasta de conhecimento: seus estudos ficam só no seu PC
+knowledge/
 
 # Arquivos temporários da gravação atômica
 .tmp-*

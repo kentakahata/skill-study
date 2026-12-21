@@ -1,1 +1,0 @@
-# Bancos vetoriais
