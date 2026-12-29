@@ -7,6 +7,7 @@ import {
   MarkerType,
   Panel,
   ReactFlow,
+  SelectionMode,
   useReactFlow,
   type Connection,
   type Edge,
@@ -16,7 +17,7 @@ import {
   type OnNodeDrag,
   type OnNodesChange,
 } from '@xyflow/react'
-import { AlertTriangle, Maximize2, Sparkles } from 'lucide-react'
+import { AlertTriangle, Hand, Maximize2, MousePointer2, Sparkles } from 'lucide-react'
 import { api, type TopicFileName, type TopicSummary } from '../lib/api'
 import { useFileEvents } from '../lib/events'
 import { matchingTopics, type FilterId } from '../lib/filters'
@@ -43,6 +44,10 @@ const TREE_EDGE_STYLE = { stroke: '#cbd5e1', strokeWidth: 1.5 }
 const LINK_MARKER = { type: MarkerType.ArrowClosed, color: '#60a5fa', width: 16, height: 16 }
 
 const TAB_KEY = 'skillstudy.panelTab'
+const TOOL_KEY = 'skillstudy.mapTool'
+
+/** What dragging the empty map does: move the map, or select the topics in an area. */
+type Tool = 'hand' | 'select'
 
 interface Props {
   workspaceId: string
@@ -99,7 +104,7 @@ interface Draft {
 
 const DRAFT_TITLE = 'Novo tópico'
 
-/** A topic being dragged and everything below it, as they were when the drag started. */
+/** A topic being dragged and what goes along with it, as they were when the drag started. */
 interface DragGroup {
   id: string
   start: XY
@@ -379,11 +384,17 @@ function MapCanvas(props: CanvasProps) {
 
   // The side panel follows the selected topic and stays open on the last one
   // (clicking the empty map does not close it; its X button does).
+  const [tool, setTool] = useState<Tool>(() => (localStorage.getItem(TOOL_KEY) === 'select' ? 'select' : 'hand'))
+  useEffect(() => localStorage.setItem(TOOL_KEY, tool), [tool])
+  // Set while topics are being gathered (area or Ctrl+click), which does not open the panel.
+  const gathering = useRef(false)
+  const selectedCount = nodes.reduce((n, node) => (node.selected ? n + 1 : n), 0)
+
   const onVisitRef = useRef(onVisit)
   onVisitRef.current = onVisit
   useEffect(() => {
     const selected = nodes.filter((n) => n.selected)
-    const only = selected.length === 1 ? selected[0] : undefined
+    const only = selected.length === 1 && !gathering.current ? selected[0] : undefined
     if (only && (only.data.kind === 'topic' || only.data.kind === 'category')) {
       setPanelTopicId(only.id)
       onVisitRef.current(only.id)
@@ -431,7 +442,14 @@ function MapCanvas(props: CanvasProps) {
     const [ws, topic] = ref.includes(':') ? ref.split(':') : [workspaceId, ref]
     onOpen(ws, topic)
   }
-  const onEdgesChange = useCallback<OnEdgesChange<Edge>>((changes) => setEdges((e) => changes.applyTo(e)), [])
+  const onEdgesChange = useCallback<OnEdgesChange<Edge>>((changes) => {
+    // An area selects topics only. Links selected along would be erased by the Delete key.
+    const topicsOnly = gathering.current
+    setEdges((es) => {
+      const next = changes.applyTo(es)
+      return topicsOnly ? next.map((e) => (e.selected ? { ...e, selected: false } : e)) : next
+    })
+  }, [])
 
   // ---- Actions ---------------------------------------------------------------
 
@@ -620,10 +638,12 @@ function MapCanvas(props: CanvasProps) {
   )
 
   // Dragging a topic takes everything below it along; with Alt, only the topic moves.
+  // With several selected, exactly those move, plus what is hidden inside collapsed ones.
   const dragGroups = useRef<DragGroup[]>([])
 
-  const onNodeDragStart = useCallback<OnNodeDrag<TopicFlowNode>>(
-    (event, _node, dragged) => {
+  const startDrag = useCallback(
+    (altKey: boolean, dragged: TopicFlowNode[]) => {
+      const several = dragged.length > 1
       const parentOf = new Map(mapRef.current.topics.map((t) => [t.id, t.parent]))
       const isUnder = (id: string, ancestor: string) => {
         const seen = new Set<string>()
@@ -637,10 +657,12 @@ function MapCanvas(props: CanvasProps) {
       const tops = dragged.filter((n) => !dragged.some((other) => isUnder(n.id, other.id)))
       dragGroups.current = tops.map((n) => {
         const below = new Map<string, XY>()
-        if (n.id !== ROOT_ID && !event.altKey) {
+        if (n.id !== ROOT_ID && !altKey) {
           for (const id of parentOf.keys()) {
             // Topics inside a collapsed one are not on screen, but move too.
-            const at = rf.getNode(id)?.position ?? (free ? layoutRef.current.positions[id] : undefined)
+            const visible = rf.getNode(id)
+            if (several && visible) continue
+            const at = visible?.position ?? (free ? layoutRef.current.positions[id] : undefined)
             if (at && isUnder(id, n.id)) below.set(id, at)
           }
         }
@@ -650,7 +672,7 @@ function MapCanvas(props: CanvasProps) {
     [rf],
   )
 
-  const onNodeDrag = useCallback<OnNodeDrag<TopicFlowNode>>((_event, _node, dragged) => {
+  const moveDrag = useCallback((dragged: TopicFlowNode[]) => {
     const moved = new Map<string, XY>()
     for (const g of dragGroups.current) {
       const now = dragged.find((n) => n.id === g.id)?.position
@@ -660,8 +682,8 @@ function MapCanvas(props: CanvasProps) {
   }, [])
 
   // Dragging in automatic mode switches to free mode, starting from the current arrangement.
-  const onNodeDragStop = useCallback<OnNodeDrag<TopicFlowNode>>(
-    (_event, _node, dragged) => {
+  const stopDrag = useCallback(
+    (dragged: TopicFlowNode[]) => {
       const topics = new Map(mapRef.current.topics.map((t) => [t.id, t]))
       const boxOf = (id: string, p: XY) =>
         topicBox(p, id === ROOT_ID ? mapRef.current.name : (topics.get(id)?.title ?? ''), id === ROOT_ID)
@@ -675,7 +697,7 @@ function MapCanvas(props: CanvasProps) {
         const parentId = topics.get(g.id)?.parent ?? ROOT_ID
         const parentAt = g.id === ROOT_ID ? undefined : rf.getNode(parentId)?.position
         let mirror = false
-        if (parentAt) {
+        if (parentAt && dragged.length === 1) {
           const parent = boxOf(parentId, parentAt)
           const side = sideOf(parent, self)
           const children = [...g.below].filter(([id]) => topics.get(id)?.parent === g.id).map(([id, p]) => boxOf(id, p))
@@ -699,17 +721,22 @@ function MapCanvas(props: CanvasProps) {
       }
       dragGroups.current = []
       const mirrored = Object.keys(bends).length ? { linkBends: { ...layoutRef.current.linkBends, ...bends } } : {}
+      const all = Object.fromEntries(
+        rf.getNodes().filter((n) => n.id !== DRAFT_ID).map((n) => [n.id, round(n.position)]),
+      )
       if (layoutRef.current.mode === 'auto') {
-        const all = Object.fromEntries(
-          rf.getNodes().filter((n) => n.id !== DRAFT_ID).map((n) => [n.id, round(n.position)]),
-        )
         updateLayout((l) => ({ ...l, ...mirrored, mode: 'free', positions: { ...l.positions, ...all, ...moved } }))
       } else {
-        updateLayout((l) => ({ ...l, ...mirrored, positions: { ...l.positions, ...moved } }))
+        // Topics without a saved place stay where they are instead of taking the spot just freed.
+        updateLayout((l) => ({ ...l, ...mirrored, positions: { ...all, ...l.positions, ...moved } }))
       }
     },
     [rf, updateLayout],
   )
+
+  const onNodeDragStart: OnNodeDrag<TopicFlowNode> = (e, _node, dragged) => startDrag(e.altKey, dragged)
+  const onNodeDrag: OnNodeDrag<TopicFlowNode> = (_e, _node, dragged) => moveDrag(dragged)
+  const onNodeDragStop: OnNodeDrag<TopicFlowNode> = (_e, _node, dragged) => stopDrag(dragged)
 
   const setMode = (mode: LayoutMode) => {
     if (mode === layout.mode) return
@@ -758,8 +785,18 @@ function MapCanvas(props: CanvasProps) {
       const target = e.target as HTMLElement
       if (target.closest('input, textarea, [contenteditable="true"]')) return
       if (target.closest('button') && (e.key === 'Enter' || e.key === ' ')) return // let buttons work
-      const selected = rf.getNodes().find((n) => n.selected)
-      if (!selected) return
+      if (!e.ctrlKey && !e.metaKey && !e.altKey) {
+        const key = e.key.toLowerCase()
+        if (key === 'v') return setTool('select')
+        if (key === 'h') return setTool('hand')
+      }
+      const all = rf.getNodes().filter((n) => n.selected)
+      if (e.key === 'Escape' && all.length) {
+        setNodes((ns) => ns.map((n) => (n.selected ? { ...n, selected: false } : n)))
+        return
+      }
+      if (all.length !== 1) return // the other shortcuts act on a single topic
+      const selected = all[0]
       if (e.key === 'Tab') {
         e.preventDefault()
         actions.addChild(selected.id)
@@ -814,6 +851,23 @@ function MapCanvas(props: CanvasProps) {
         onNodeDragStart={onNodeDragStart}
         onNodeDrag={onNodeDrag}
         onNodeDragStop={onNodeDragStop}
+        onSelectionDragStart={(e, dragged) => startDrag(e.altKey, dragged)}
+        onSelectionDrag={(_e, dragged) => moveDrag(dragged)}
+        onSelectionDragStop={(_e, dragged) => stopDrag(dragged)}
+        onPointerDownCapture={(e) => (gathering.current = e.ctrlKey || e.metaKey)}
+        onSelectionStart={() => (gathering.current = true)}
+        onNodeClick={(e, node) => {
+          // Also opens a topic that an area had already selected.
+          if (e.ctrlKey || e.metaKey || node.id === ROOT_ID || node.id === DRAFT_ID) return
+          setPanelTopicId(node.id)
+          onVisitRef.current(node.id)
+        }}
+        className={tool === 'select' ? 'selecting' : undefined}
+        // With the selection tool, the middle and right buttons (or Space) move the map.
+        panOnDrag={tool === 'hand' ? true : [1, 2]}
+        selectionOnDrag={tool === 'select'}
+        selectionMode={SelectionMode.Partial}
+        multiSelectionKeyCode={['Control', 'Meta']}
         onNodeDoubleClick={(_e, n) => actions.startEditing(n.id)}
         forceColorMode="light"
         connectionMode={ConnectionMode.Loose}
@@ -872,6 +926,26 @@ function MapCanvas(props: CanvasProps) {
               onShowLinks={setShowLinks}
             />
             <div className="flex rounded-xl border border-slate-200 bg-white p-1 shadow-sm">
+              {(
+                [
+                  ['hand', Hand, 'Mover o mapa (H)'],
+                  ['select', MousePointer2, 'Selecionar vários blocos: arraste uma área (V)'],
+                ] as const
+              ).map(([t, Icon, title]) => (
+                <button
+                  key={t}
+                  onClick={() => setTool(t)}
+                  title={title}
+                  aria-pressed={tool === t}
+                  className={`rounded-lg px-2 py-1.5 transition ${
+                    tool === t ? 'bg-violet-600 text-white shadow-sm' : 'text-slate-500 hover:text-slate-800'
+                  }`}
+                >
+                  <Icon size={15} />
+                </button>
+              ))}
+            </div>
+            <div className="flex rounded-xl border border-slate-200 bg-white p-1 shadow-sm">
               {(['auto', 'free'] as const).map((m) => (
                 <button
                   key={m}
@@ -897,8 +971,11 @@ function MapCanvas(props: CanvasProps) {
 
         <Panel position="bottom-center">
           <p className="rounded-full bg-white/80 px-3 py-1 text-[11px] text-slate-400 backdrop-blur">
-            Tab: novo subtópico · F2: renomear · Delete: excluir · Alt+arrastar: mover sem os subtópicos · arraste da
-            borda de um tópico até outro para conectar
+            {selectedCount > 1
+              ? `${selectedCount} blocos selecionados · arraste um deles para mover todos · Ctrl+clique: incluir ou tirar · Esc: limpar`
+              : tool === 'select'
+                ? 'Arraste uma área para selecionar vários blocos · Ctrl+clique: incluir ou tirar · Espaço ou botão direito + arrastar: mover o mapa'
+                : 'Tab: novo subtópico · F2: renomear · Delete: excluir · Alt+arrastar: mover sem os subtópicos · arraste da borda de um tópico até outro para conectar'}
           </p>
         </Panel>
       </ReactFlow>

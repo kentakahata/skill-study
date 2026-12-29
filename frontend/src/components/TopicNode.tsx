@@ -1,5 +1,5 @@
 import { memo, useEffect, useRef, useState } from 'react'
-import { Handle, NodeToolbar, Position, type NodeProps } from '@xyflow/react'
+import { Handle, NodeToolbar, Position, useNodesStore, type NodeProps } from '@xyflow/react'
 import { Check, ChevronDown, ChevronLeft, ChevronRight, ChevronUp, Pencil, Plus, Sparkles, Trash2, X } from 'lucide-react'
 import { nodeWidth } from '../lib/layout'
 import { useMapActions, type TopicFlowNode } from './mapContext'
@@ -22,6 +22,8 @@ const toggleStyles = {
 export const TopicNode = memo(function TopicNode({ id, data, selected }: NodeProps<TopicFlowNode>) {
   const actions = useMapActions()
   const isRoot = data.kind === 'root'
+  // With several topics selected, their toolbars would only get in the way.
+  const alone = useNodesStore((s) => selected && s.nodes.every((n) => !n.selected || n.id === id))
   const [text, setText] = useState(data.title)
   const inputRef = useRef<HTMLInputElement>(null)
   useEffect(() => {
@@ -50,7 +52,7 @@ export const TopicNode = memo(function TopicNode({ id, data, selected }: NodePro
 
   return (
     <div className="group relative">
-      <NodeToolbar isVisible={selected && !data.editing} position={Position.Top} offset={8}>
+      <NodeToolbar isVisible={alone && !data.editing} position={Position.Top} offset={8}>
         <div className="flex items-center gap-0.5 rounded-xl border border-slate-200 bg-white p-1 shadow-md">
           {data.suggested && (
             <>

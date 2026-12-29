@@ -69,6 +69,8 @@ knowledge/
 - **Alt+←** e **Alt+→** voltam e avançam entre os tópicos visitados.
 - No modo Livre, arraste um tópico para qualquer lado: os subtópicos vão junto e, ao passar para o
   outro lado, o ramo se vira. Com **Alt**, só o tópico arrastado se move.
+- No topo do mapa, escolha a **mão** (H), que move o mapa, ou a **seta** (V), que seleciona vários
+  tópicos ao arrastar uma área. Arraste um deles para mover todos; **Ctrl+clique** inclui ou tira um.
 - O botão de filtro do mapa destaca, por exemplo, tópicos sem conteúdo ou com anotações suas.
 
 ## Histórico
