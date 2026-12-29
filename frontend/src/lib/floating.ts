@@ -1,6 +1,6 @@
 import { getBezierPath, Position, type InternalNode } from '@xyflow/react'
+import { sideOf, type Box, type Side } from './sides'
 
-type Box = { x: number; y: number; w: number; h: number }
 type XY = { x: number; y: number }
 
 function box(node: InternalNode): Box {
@@ -23,6 +23,33 @@ function intersection(a: Box, b: Box) {
   return { x: cx + dx * t, y: cy + dy * t, side }
 }
 
+const POSITIONS = { left: Position.Left, right: Position.Right, top: Position.Top, bottom: Position.Bottom }
+const OPPOSITE = { left: 'right', right: 'left', top: 'bottom', bottom: 'top' } as const
+
+function middleOf(b: Box, side: Side): XY {
+  return {
+    x: side === 'left' ? b.x : side === 'right' ? b.x + b.w : b.x + b.w / 2,
+    y: side === 'top' ? b.y : side === 'bottom' ? b.y + b.h : b.y + b.h / 2,
+  }
+}
+
+/** Path from a topic to its child, whatever the side the child is on. */
+export function treePath(parent: InternalNode, child: InternalNode): string {
+  const a = box(parent)
+  const b = box(child)
+  const side = sideOf(a, b)
+  const s = middleOf(a, side)
+  const t = middleOf(b, OPPOSITE[side])
+  return getBezierPath({
+    sourceX: s.x,
+    sourceY: s.y,
+    sourcePosition: POSITIONS[side],
+    targetX: t.x,
+    targetY: t.y,
+    targetPosition: POSITIONS[OPPOSITE[side]],
+  })[0]
+}
+
 export interface LinkGeometry {
   path: string
   /** Where the label and the bend handle sit (the curve passes through it). */
@@ -41,7 +68,7 @@ export interface LinkGeometry {
 export function linkGeometry(source: InternalNode, target: InternalNode, bend?: XY | null): LinkGeometry {
   const a = box(source)
   const b = box(target)
-  const [defaultPath, baseX, baseY] = defaultLinkPath(a, b)
+  const [defaultPath, baseX, baseY] = defaultLinkPath(a, b, source.data.side === 'left' && target.data.side === 'left')
   if (!bend || (bend.x === 0 && bend.y === 0)) {
     return { path: defaultPath, labelX: baseX, labelY: baseY, baseX, baseY }
   }
@@ -58,18 +85,18 @@ export function linkGeometry(source: InternalNode, target: InternalNode, bend?: 
 /**
  * Automatic path: [svgPath, midX, midY].
  * Topics stacked in the same column (siblings, typically) are joined by an arc
- * on their right side, so the link does not cross the topics between them.
+ * on their outer side, so the link does not cross the topics between them.
  * Otherwise the curve joins the closest sides of the two topics.
  */
-function defaultLinkPath(a: Box, b: Box): [string, number, number] {
+function defaultLinkPath(a: Box, b: Box, onLeft: boolean): [string, number, number] {
   const overlapX = Math.min(a.x + a.w, b.x + b.w) - Math.max(a.x, b.x)
   if (overlapX > Math.min(a.w, b.w) * 0.5) {
-    const sx = a.x + a.w
+    const sx = onLeft ? a.x : a.x + a.w
     const sy = a.y + a.h / 2
-    const tx = b.x + b.w
+    const tx = onLeft ? b.x : b.x + b.w
     const ty = b.y + b.h / 2
-    const right = Math.max(sx, tx)
-    const bulge = right + 28 + Math.abs(ty - sy) * 0.18
+    const reach = 28 + Math.abs(ty - sy) * 0.18
+    const bulge = onLeft ? Math.min(sx, tx) - reach : Math.max(sx, tx) + reach
     const path = `M ${sx} ${sy} C ${bulge} ${sy}, ${bulge} ${ty}, ${tx} ${ty}`
     // Point of the cubic at t = 0.5.
     return [path, (sx + 3 * bulge * 2 + tx) / 8, (sy + ty) / 2]

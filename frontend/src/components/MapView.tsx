@@ -23,6 +23,7 @@ import { matchingTopics, type FilterId } from '../lib/filters'
 import { uniqueId } from '../lib/ids'
 import { autoLayout, nodeWidth } from '../lib/layout'
 import type { Focus } from '../lib/navigation'
+import { childSpot, mainSide, sideOf, topicBox, type Box, type Side } from '../lib/sides'
 import { linkKey, ROOT_ID, type KnowledgeMap, type Layout, type LayoutMode, type Link, type Topic, type XY } from '../lib/types'
 import { useWorkspace } from '../lib/useWorkspace'
 import { Button, Dialog } from './Dialog'
@@ -30,10 +31,11 @@ import { LinkEdge } from './LinkEdge'
 import { DRAFT_ID, MapActionsContext, type MapActions, type TopicFlowNode } from './mapContext'
 import { MapFilters } from './MapFilters'
 import { TopicNode } from './TopicNode'
+import { TreeEdge } from './TreeEdge'
 import { TopicPanel, type RelatedTopic, type TopicRef } from './panel/TopicPanel'
 
 const nodeTypes = { topic: TopicNode }
-const edgeTypes = { link: LinkEdge }
+const edgeTypes = { link: LinkEdge, tree: TreeEdge }
 
 // Extra room on the right for link arcs and at the top for the title panel.
 const FIT_PADDING = { top: '70px', right: '120px', bottom: '50px', left: '40px' } as const
@@ -92,6 +94,16 @@ interface CanvasProps extends Props {
 interface Draft {
   parent?: string
   position: XY
+  side: Side
+}
+
+const DRAFT_TITLE = 'Novo tópico'
+
+/** A topic being dragged and everything below it, as they were when the drag started. */
+interface DragGroup {
+  id: string
+  start: XY
+  below: Map<string, XY>
 }
 
 function withParent(t: Topic, parent: string | undefined): Topic {
@@ -168,7 +180,7 @@ function MapCanvas(props: CanvasProps) {
       return false
     }
     const visible = map.topics.filter((t) => !isHidden(t))
-    return draft ? [...visible, { id: DRAFT_ID, title: 'Novo tópico', parent: draft.parent }] : visible
+    return draft ? [...visible, { id: DRAFT_ID, title: DRAFT_TITLE, parent: draft.parent }] : visible
   }, [map.topics, topicsById, collapsed, draft])
 
   // ---- Filters ---------------------------------------------------------------
@@ -212,10 +224,11 @@ function MapCanvas(props: CanvasProps) {
 
   const builtNodes = useMemo<TopicFlowNode[]>(() => {
     // In free mode, topics without a saved position (for example, added by an
-    // AI tool) are placed to the right of their parent, below their siblings,
-    // or in the closest free spot above or below if that one is taken.
+    // AI tool) are placed next to their siblings, or in the closest free spot
+    // above or below if that one is taken.
     const placed = new Map<string, XY>()
-    const nextSlot = new Map<string, number>()
+    const titleOf = (id: string) => (id === ROOT_ID ? map.name : (topicsById.get(id)?.title ?? DRAFT_TITLE))
+    const boxAt = (id: string, p: XY): Box => topicBox(p, titleOf(id), id === ROOT_ID)
     const freeY = (id: string, x: number, wanted: number): number => {
       const width = nodeWidth(topicsById.get(id)?.title ?? '')
       const taken = map.topics.flatMap((t) => {
@@ -237,20 +250,28 @@ function MapCanvas(props: CanvasProps) {
       if (!topic) return autoPositions[id] ?? { x: 0, y: 0 }
       const parentId = topic.parent ?? ROOT_ID
       placed.set(id, { x: 0, y: 0 }) // guards against cycles while resolving
-      const parent = positionOf(parentId)
-      const parentTitle = topic.parent ? (topicsById.get(topic.parent)?.title ?? '') : map.name
-      if (!nextSlot.has(parentId)) {
-        const ys = map.topics
-          .filter((t) => (t.parent ?? ROOT_ID) === parentId && layout.positions[t.id])
-          .map((t) => layout.positions[t.id].y)
-        nextSlot.set(parentId, ys.length ? Math.max(...ys) + 52 : parent.y)
-      }
-      const x = parent.x + nodeWidth(parentTitle, !topic.parent) + 70
-      const wanted = nextSlot.get(parentId)!
-      const p = { x, y: freeY(id, x, wanted) }
-      if (p.y === wanted) nextSlot.set(parentId, wanted + 52)
+      const parent = boxAt(parentId, positionOf(parentId))
+      const siblings = map.topics.flatMap((t) => {
+        if (t.id === id || (t.parent ?? ROOT_ID) !== parentId) return []
+        const at = layout.positions[t.id] ?? placed.get(t.id)
+        return at ? [boxAt(t.id, at)] : []
+      })
+      const spot = childSpot(parent, sideOfTopic(parentId), siblings, nodeWidth(topic.title))
+      const p = { x: spot.x, y: freeY(id, spot.x, spot.y) }
       placed.set(id, p)
       return p
+    }
+    /** Side of its parent a topic is on; the direction its branch grows. */
+    function sideOfTopic(id: string): Side {
+      const parentId = id === ROOT_ID ? null : id === DRAFT_ID ? (draft?.parent ?? ROOT_ID) : (topicsById.get(id)?.parent ?? ROOT_ID)
+      return parentId === null ? 'right' : sideOf(boxAt(parentId, positionOf(parentId)), boxAt(id, positionOf(id)))
+    }
+    const childBoxes = new Map<string, Box[]>()
+    for (const t of map.topics) {
+      // Topics hidden by a collapsed parent have no place in automatic mode.
+      if (layout.mode === 'auto' && !autoPositions[t.id]) continue
+      const parentId = t.parent ?? ROOT_ID
+      childBoxes.set(parentId, [...(childBoxes.get(parentId) ?? []), boxAt(t.id, positionOf(t.id))])
     }
     const root: TopicFlowNode = {
       id: ROOT_ID,
@@ -262,6 +283,8 @@ function MapCanvas(props: CanvasProps) {
         kind: 'root',
         width: nodeWidth(map.name, true),
         childCount: 0,
+        side: 'right',
+        childSide: 'right',
         collapsed: false,
         editing: false,
         suggested: false,
@@ -281,6 +304,8 @@ function MapCanvas(props: CanvasProps) {
           kind: isDraft ? 'draft' : t.parent ? 'topic' : 'category',
           width: nodeWidth(t.title),
           childCount: childCount.get(t.id) ?? 0,
+          side: sideOfTopic(t.id),
+          childSide: mainSide(boxAt(t.id, positionOf(t.id)), childBoxes.get(t.id) ?? []) ?? sideOfTopic(t.id),
           collapsed: collapsed.has(t.id),
           editing: editingId === t.id,
           suggested: t.suggested === true,
@@ -295,6 +320,7 @@ function MapCanvas(props: CanvasProps) {
     visible.add(ROOT_ID)
     const tree: Edge[] = visibleTopics.map((t) => ({
       id: `tree:${t.id}`,
+      type: 'tree',
       source: t.parent ?? ROOT_ID,
       target: t.id,
       selectable: false,
@@ -435,7 +461,10 @@ function MapCanvas(props: CanvasProps) {
           selectNext.current = newId
           updateMap((m) => ({ ...m, topics: [...m.topics, topic] }))
           if (layoutRef.current.mode === 'free') {
-            updateLayout((l) => ({ ...l, positions: { ...l.positions, [newId]: round(d.position) } }))
+            // On the left, the edge that faces the parent stays where it was.
+            const shift = d.side === 'left' ? nodeWidth(DRAFT_TITLE) - nodeWidth(title) : 0
+            const position = round({ x: d.position.x + shift, y: d.position.y })
+            updateLayout((l) => ({ ...l, positions: { ...l.positions, [newId]: position } }))
           }
           return
         }
@@ -443,6 +472,11 @@ function MapCanvas(props: CanvasProps) {
         const current = mapRef.current.topics.find((t) => t.id === id)
         if (!title || !current || current.title === title) return
         updateMap((m) => ({ ...m, topics: m.topics.map((t) => (t.id === id ? { ...t, title } : t)) }))
+        const saved = layoutRef.current.positions[id]
+        if (saved && layoutRef.current.mode === 'free' && rf.getNode(id)?.data.side === 'left') {
+          const position = { x: saved.x + nodeWidth(current.title) - nodeWidth(title), y: saved.y }
+          updateLayout((l) => ({ ...l, positions: { ...l.positions, [id]: position } }))
+        }
       },
 
       addChild: (id) => {
@@ -452,19 +486,21 @@ function MapCanvas(props: CanvasProps) {
           updateLayout((l) => ({ ...l, collapsed: l.collapsed.filter((c) => c !== parent) }))
         }
         let position: XY = { x: 0, y: 0 }
+        let side: Side = 'right'
         const parentNode = rf.getNode(id)
         if (layoutRef.current.mode === 'free' && parentNode) {
+          const boxOf = (n: TopicFlowNode): Box => topicBox(n.position, n.data.title, n.id === ROOT_ID)
           const siblings = mapRef.current.topics
             .filter((t) => t.parent === parent)
             .map((t) => rf.getNode(t.id))
             .filter((n) => n !== undefined)
-          position = {
-            x: parentNode.position.x + parentNode.data.width + 70,
-            y: siblings.length ? Math.max(...siblings.map((s) => s.position.y)) + 52 : parentNode.position.y,
-          }
+            .map(boxOf)
+          const spot = childSpot(boxOf(parentNode), parentNode.data.side, siblings, nodeWidth(DRAFT_TITLE))
+          position = { x: spot.x, y: spot.y }
+          side = spot.side
         }
         setNodes((ns) => ns.map((n) => (n.selected ? { ...n, selected: false } : n)))
-        setDraft({ parent, position })
+        setDraft({ parent, position, side })
         setEditing(DRAFT_ID)
       },
 
@@ -583,17 +619,93 @@ function MapCanvas(props: CanvasProps) {
     [actions],
   )
 
+  // Dragging a topic takes everything below it along; with Alt, only the topic moves.
+  const dragGroups = useRef<DragGroup[]>([])
+
+  const onNodeDragStart = useCallback<OnNodeDrag<TopicFlowNode>>(
+    (event, _node, dragged) => {
+      const parentOf = new Map(mapRef.current.topics.map((t) => [t.id, t.parent]))
+      const isUnder = (id: string, ancestor: string) => {
+        const seen = new Set<string>()
+        for (let p = parentOf.get(id); p && !seen.has(p); p = parentOf.get(p)) {
+          if (p === ancestor) return true
+          seen.add(p)
+        }
+        return false
+      }
+      const free = layoutRef.current.mode === 'free'
+      const tops = dragged.filter((n) => !dragged.some((other) => isUnder(n.id, other.id)))
+      dragGroups.current = tops.map((n) => {
+        const below = new Map<string, XY>()
+        if (n.id !== ROOT_ID && !event.altKey) {
+          for (const id of parentOf.keys()) {
+            // Topics inside a collapsed one are not on screen, but move too.
+            const at = rf.getNode(id)?.position ?? (free ? layoutRef.current.positions[id] : undefined)
+            if (at && isUnder(id, n.id)) below.set(id, at)
+          }
+        }
+        return { id: n.id, start: rf.getNode(n.id)?.position ?? n.position, below }
+      })
+    },
+    [rf],
+  )
+
+  const onNodeDrag = useCallback<OnNodeDrag<TopicFlowNode>>((_event, _node, dragged) => {
+    const moved = new Map<string, XY>()
+    for (const g of dragGroups.current) {
+      const now = dragged.find((n) => n.id === g.id)?.position
+      if (now) g.below.forEach((p, id) => moved.set(id, { x: p.x + now.x - g.start.x, y: p.y + now.y - g.start.y }))
+    }
+    if (moved.size) setNodes((ns) => ns.map((n) => (moved.has(n.id) ? { ...n, position: moved.get(n.id)! } : n)))
+  }, [])
+
   // Dragging in automatic mode switches to free mode, starting from the current arrangement.
   const onNodeDragStop = useCallback<OnNodeDrag<TopicFlowNode>>(
     (_event, _node, dragged) => {
+      const topics = new Map(mapRef.current.topics.map((t) => [t.id, t]))
+      const boxOf = (id: string, p: XY) =>
+        topicBox(p, id === ROOT_ID ? mapRef.current.name : (topics.get(id)?.title ?? ''), id === ROOT_ID)
+      const moved: Record<string, XY> = Object.fromEntries(dragged.map((n) => [n.id, round(n.position)]))
+      const bends: Record<string, XY> = {} // curves adjusted by hand, mirrored with their branch
+      for (const g of dragGroups.current) {
+        const now = dragged.find((n) => n.id === g.id)?.position
+        if (!now) continue
+        // Taken to the other side of its parent, the branch is mirrored to grow outwards.
+        const self = boxOf(g.id, now)
+        const parentId = topics.get(g.id)?.parent ?? ROOT_ID
+        const parentAt = g.id === ROOT_ID ? undefined : rf.getNode(parentId)?.position
+        let mirror = false
+        if (parentAt) {
+          const parent = boxOf(parentId, parentAt)
+          const side = sideOf(parent, self)
+          const children = [...g.below].filter(([id]) => topics.get(id)?.parent === g.id).map(([id, p]) => boxOf(id, p))
+          const childSide = mainSide(boxOf(g.id, g.start), children)
+          mirror =
+            side !== sideOf(parent, boxOf(g.id, g.start)) &&
+            ((side === 'left' && childSide === 'right') || (side === 'right' && childSide === 'left'))
+        }
+        if (mirror) {
+          const inBranch = (id: string) => id === g.id || g.below.has(id)
+          for (const l of mapRef.current.links) {
+            const bend = layoutRef.current.linkBends?.[linkKey(l)]
+            if (bend && inBranch(l.from) && inBranch(l.to)) bends[linkKey(l)] = { x: -bend.x, y: bend.y }
+          }
+        }
+        g.below.forEach((p, id) => {
+          const x = p.x + now.x - g.start.x
+          const y = p.y + now.y - g.start.y
+          moved[id] = round({ x: mirror ? 2 * self.x + self.w - x - boxOf(id, p).w : x, y })
+        })
+      }
+      dragGroups.current = []
+      const mirrored = Object.keys(bends).length ? { linkBends: { ...layoutRef.current.linkBends, ...bends } } : {}
       if (layoutRef.current.mode === 'auto') {
         const all = Object.fromEntries(
           rf.getNodes().filter((n) => n.id !== DRAFT_ID).map((n) => [n.id, round(n.position)]),
         )
-        updateLayout((l) => ({ ...l, mode: 'free', positions: { ...l.positions, ...all } }))
+        updateLayout((l) => ({ ...l, ...mirrored, mode: 'free', positions: { ...l.positions, ...all, ...moved } }))
       } else {
-        const moved = Object.fromEntries(dragged.map((n) => [n.id, round(n.position)]))
-        updateLayout((l) => ({ ...l, positions: { ...l.positions, ...moved } }))
+        updateLayout((l) => ({ ...l, ...mirrored, positions: { ...l.positions, ...moved } }))
       }
     },
     [rf, updateLayout],
@@ -602,11 +714,12 @@ function MapCanvas(props: CanvasProps) {
   const setMode = (mode: LayoutMode) => {
     if (mode === layout.mode) return
     if (mode === 'free') {
-      // Keep earlier manual positions; place topics that never had one where they are now.
+      // The first time, start from the automatic arrangement. Later, bring the manual one
+      // back; topics without a place in it get a free spot when drawn.
       const current = Object.fromEntries(
         rf.getNodes().filter((n) => n.id !== DRAFT_ID).map((n) => [n.id, round(n.position)]),
       )
-      updateLayout((l) => ({ ...l, mode, positions: { ...current, ...l.positions } }))
+      updateLayout((l) => ({ ...l, mode, positions: Object.keys(l.positions).length ? l.positions : current }))
     } else {
       updateLayout((l) => ({ ...l, mode }))
     }
@@ -698,6 +811,8 @@ function MapCanvas(props: CanvasProps) {
         onConnect={onConnect}
         onConnectEnd={onConnectEnd}
         isValidConnection={isValidConnection}
+        onNodeDragStart={onNodeDragStart}
+        onNodeDrag={onNodeDrag}
         onNodeDragStop={onNodeDragStop}
         onNodeDoubleClick={(_e, n) => actions.startEditing(n.id)}
         forceColorMode="light"
@@ -782,8 +897,8 @@ function MapCanvas(props: CanvasProps) {
 
         <Panel position="bottom-center">
           <p className="rounded-full bg-white/80 px-3 py-1 text-[11px] text-slate-400 backdrop-blur">
-            Tab: novo subtópico · F2 ou duplo clique: renomear · Delete: excluir · arraste da borda de um tópico até outro
-            para conectar
+            Tab: novo subtópico · F2: renomear · Delete: excluir · Alt+arrastar: mover sem os subtópicos · arraste da
+            borda de um tópico até outro para conectar
           </p>
         </Panel>
       </ReactFlow>

@@ -67,6 +67,8 @@ knowledge/
 
 - **Ctrl+K** busca em todos os espaços: títulos, conteúdos, anotações e referências.
 - **Alt+←** e **Alt+→** voltam e avançam entre os tópicos visitados.
+- No modo Livre, arraste um tópico para qualquer lado: os subtópicos vão junto e, ao passar para o
+  outro lado, o ramo se vira. Com **Alt**, só o tópico arrastado se move.
 - O botão de filtro do mapa destaca, por exemplo, tópicos sem conteúdo ou com anotações suas.
 
 ## Histórico

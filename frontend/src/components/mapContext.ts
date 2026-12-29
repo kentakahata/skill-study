@@ -1,5 +1,6 @@
 import { createContext, useContext } from 'react'
 import type { Edge, Node } from '@xyflow/react'
+import type { Side } from '../lib/sides'
 import type { XY } from '../lib/types'
 
 export const DRAFT_ID = '__draft__'
@@ -11,6 +12,10 @@ export type TopicNodeData = {
   kind: TopicKind
   width: number
   childCount: number
+  /** Side of the parent this topic is on. */
+  side: Side
+  /** Side of this topic where its children are. */
+  childSide: Side
   collapsed: boolean
   editing: boolean
   /** Proposed by an AI tool ("suggested": true in map.json), waiting for the user. */
