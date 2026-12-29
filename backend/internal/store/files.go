@@ -85,43 +85,47 @@ func writeAtomic(path string, data []byte) error {
 		os.Remove(tmpName)
 		return err
 	}
-	// On Windows the rename fails while another program briefly holds the file open.
-	for attempt := 0; ; attempt++ {
-		err = os.Rename(tmpName, path)
-		if err == nil || attempt == 5 {
-			break
-		}
-		time.Sleep(time.Duration(20*(attempt+1)) * time.Millisecond)
-	}
-	if err != nil {
+	if err = renameRetry(tmpName, path); err != nil {
 		os.Remove(tmpName)
 	}
 	return err
 }
 
-// writeJSON pretty-prints raw JSON and writes it atomically.
-func writeJSON(path string, raw []byte) error {
+// renameRetry renames, insisting for a moment: on Windows it fails while
+// another program briefly holds the file open.
+func renameRetry(from, to string) error {
+	for attempt := 0; ; attempt++ {
+		err := os.Rename(from, to)
+		if err == nil || attempt == 5 {
+			return err
+		}
+		time.Sleep(time.Duration(20*(attempt+1)) * time.Millisecond)
+	}
+}
+
+// formatJSON pretty-prints raw JSON, keeping every field as received.
+func formatJSON(raw []byte) ([]byte, error) {
 	var buf bytes.Buffer
 	if err := json.Indent(&buf, raw, "", "  "); err != nil {
-		return fmt.Errorf("JSON inválido: %w", err)
+		return nil, fmt.Errorf("JSON inválido: %w", err)
 	}
 	buf.WriteByte('\n')
-	return writeAtomic(path, buf.Bytes())
+	return buf.Bytes(), nil
 }
 
 // createIfMissing creates a file with content only if it does not exist yet.
 // Existing files (personal notes in particular) are never overwritten.
-func createIfMissing(path, content string) error {
+func createIfMissing(path, content string) (created bool, err error) {
 	f, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o644)
 	if errors.Is(err, os.ErrExist) {
-		return nil
+		return false, nil
 	}
 	if err != nil {
-		return err
+		return false, err
 	}
 	_, err = f.WriteString(content)
 	if cerr := f.Close(); err == nil {
 		err = cerr
 	}
-	return err
+	return true, err
 }

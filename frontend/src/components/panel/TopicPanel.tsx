@@ -1,7 +1,8 @@
-import { useEffect, useState } from 'react'
-import { AlertTriangle, Check, ChevronRight, CloudOff, Loader2, Pencil, X } from 'lucide-react'
+import { useState } from 'react'
+import { AlertTriangle, ArrowLeft, ArrowRight, Check, ChevronRight, CloudOff, History, Loader2, Pencil, Sparkles, X } from 'lucide-react'
 import type { TopicFileName } from '../../lib/api'
 import { useTopicFiles, type SaveStatus } from '../../lib/useTopicFiles'
+import { HistoryView } from './HistoryView'
 import { MarkdownEditor } from './MarkdownEditor'
 import { MarkdownView } from './MarkdownView'
 import { NotesEditor } from './NotesEditor'
@@ -12,14 +13,37 @@ const TABS: { name: TopicFileName; label: string }[] = [
   { name: 'references', label: 'Referências' },
 ]
 
-const TAB_KEY = 'skillstudy.panelTab'
+export interface TopicRef {
+  id: string
+  title: string
+}
+
+/** A topic linked to the open one. */
+export interface RelatedTopic {
+  /** Topic ID, or "<workspace>:<topic>" for another workspace. */
+  id: string
+  title: string
+  label: string
+  /** The link starts at the other topic: "Embeddings usado em (this one)". */
+  incoming: boolean
+}
 
 interface Props {
   workspaceId: string
   topicId: string
   title: string
-  /** Titles from the top-level topic down to the parent. */
-  path: string[]
+  /** From the top-level topic down to the parent. */
+  path: TopicRef[]
+  related: RelatedTopic[]
+  tab: TopicFileName
+  onTab: (tab: TopicFileName) => void
+  onOpenTopic: (id: string) => void
+  canGoBack: boolean
+  canGoForward: boolean
+  /** The topic was proposed by an AI tool and not accepted yet. */
+  suggested: boolean
+  onAccept: () => void
+  onReject: () => void
   onClose: () => void
 }
 
@@ -29,12 +53,13 @@ export function TopicPanel(props: Props) {
   return <PanelBody key={`${props.workspaceId}/${props.topicId}`} {...props} />
 }
 
-function PanelBody({ workspaceId, topicId, title, path, onClose }: Props) {
-  const [tab, setTab] = useState<TopicFileName>(() => (localStorage.getItem(TAB_KEY) as TopicFileName) || 'content')
-  const { files, loadError, status, conflicts, revision, edit, flush, resolveConflict } = useTopicFiles(workspaceId, topicId)
+function PanelBody(props: Props) {
+  const { workspaceId, topicId, title, path, related, tab, onTab, onOpenTopic, suggested, onAccept, onReject, onClose } = props
+  const { files, loadError, status, conflicts, revision, edit, flush, restore, resolveConflict } = useTopicFiles(workspaceId, topicId)
+  // The tab whose history is open; choosing another tab leaves it.
+  const [historyTab, setHistoryTab] = useState<TopicFileName | null>(null)
+  const showHistory = historyTab === tab
   const baseDir = `workspaces/${workspaceId}/topics/${topicId}/`
-
-  useEffect(() => localStorage.setItem(TAB_KEY, tab), [tab])
 
   return (
     <aside className="flex h-full w-[440px] shrink-0 flex-col border-l border-slate-200 bg-white">
@@ -44,29 +69,70 @@ function PanelBody({ workspaceId, topicId, title, path, onClose }: Props) {
             {path.length > 0 && (
               <p className="mb-1 flex flex-wrap items-center gap-0.5 text-xs text-slate-400">
                 {path.map((p, i) => (
-                  <span key={i} className="flex items-center gap-0.5">
+                  <span key={p.id} className="flex items-center gap-0.5">
                     {i > 0 && <ChevronRight size={11} />}
-                    {p}
+                    <button onClick={() => onOpenTopic(p.id)} className="transition hover:text-violet-600">
+                      {p.title}
+                    </button>
                   </span>
                 ))}
               </p>
             )}
             <h2 className="text-lg leading-snug font-semibold tracking-tight text-slate-900">{title}</h2>
           </div>
-          <button
-            onClick={onClose}
-            title="Fechar painel"
-            className="-mr-2 rounded-lg p-1.5 text-slate-400 transition hover:bg-slate-100 hover:text-slate-700"
-          >
-            <X size={17} />
-          </button>
+          <div className="-mr-2 flex shrink-0">
+            <HeaderButton title="Tópico anterior (Alt+←)" disabled={!props.canGoBack} onClick={() => window.history.back()}>
+              <ArrowLeft size={16} />
+            </HeaderButton>
+            <HeaderButton title="Próximo tópico (Alt+→)" disabled={!props.canGoForward} onClick={() => window.history.forward()}>
+              <ArrowRight size={16} />
+            </HeaderButton>
+            <HeaderButton title="Fechar painel" onClick={onClose}>
+              <X size={17} />
+            </HeaderButton>
+          </div>
         </div>
+
+        {related.length > 0 && (
+          <div className="mt-2.5 flex max-h-[60px] flex-wrap gap-1.5 overflow-y-auto">
+            {related.map((r, i) => (
+              <button
+                key={i}
+                onClick={() => onOpenTopic(r.id)}
+                title={
+                  !r.label ? `Conectado a ${r.title}` : r.incoming ? `${r.title} ${r.label} ${title}` : `${title} ${r.label} ${r.title}`
+                }
+                className="rounded-full border border-blue-100 bg-blue-50/50 px-2.5 py-0.5 text-xs text-blue-700 transition hover:border-blue-300"
+              >
+                {r.label && !r.incoming && <span className="text-blue-400">{r.label} </span>}
+                {r.title}
+                {r.label && r.incoming && <span className="text-blue-400"> {r.label} →</span>}
+              </button>
+            ))}
+          </div>
+        )}
+
+        {suggested && (
+          <div className="mt-3 flex items-center gap-2 rounded-xl border border-dashed border-violet-300 bg-violet-50/60 py-1.5 pr-1.5 pl-3 text-xs text-violet-800">
+            <Sparkles size={13} className="shrink-0" />
+            <span className="flex-1">Tópico sugerido pela IA</span>
+            <button onClick={onAccept} className="rounded-lg bg-violet-600 px-2.5 py-1 font-medium text-white hover:bg-violet-700">
+              Aceitar
+            </button>
+            <button onClick={onReject} className="rounded-lg px-2 py-1 font-medium text-violet-700 hover:bg-violet-100">
+              Descartar
+            </button>
+          </div>
+        )}
 
         <nav className="mt-4 flex items-center gap-5 border-b border-slate-100">
           {TABS.map((t) => (
             <button
               key={t.name}
-              onClick={() => setTab(t.name)}
+              onClick={() => {
+                setHistoryTab(null)
+                onTab(t.name)
+              }}
               className={`-mb-px border-b-2 pb-2.5 text-sm transition ${
                 tab === t.name
                   ? 'border-violet-600 font-medium text-violet-700'
@@ -76,8 +142,18 @@ function PanelBody({ workspaceId, topicId, title, path, onClose }: Props) {
               {t.label}
             </button>
           ))}
-          <span className="ml-auto pb-2.5">
+          <span className="ml-auto flex items-center gap-2 pb-2">
             <StatusBadge status={status[tab]} />
+            <button
+              onClick={() => setHistoryTab(showHistory ? null : tab)}
+              title="Histórico de alterações"
+              aria-pressed={showHistory}
+              className={`rounded-md p-1 transition hover:bg-violet-50 hover:text-violet-600 ${
+                showHistory ? 'bg-violet-50 text-violet-600' : 'text-slate-400'
+              }`}
+            >
+              <History size={15} />
+            </button>
           </span>
         </nav>
       </header>
@@ -96,11 +172,22 @@ function PanelBody({ workspaceId, topicId, title, path, onClose }: Props) {
                 onMine={() => resolveConflict(tab, 'mine')}
               />
             )}
-            {tab === 'notes' ? (
-              <NotesEditor key={revision} initial={files.notes.text} onChange={(md) => edit('notes', md)} />
+            {showHistory ? (
+              <HistoryView
+                key={tab}
+                workspaceId={workspaceId}
+                topicId={topicId}
+                file={tab}
+                baseDir={baseDir}
+                prepare={() => flush()}
+                onRestore={(text) => restore(tab, text)}
+                onClose={() => setHistoryTab(null)}
+              />
+            ) : tab === 'notes' ? (
+              <NotesEditor key={revision.notes} initial={files.notes.text} onChange={(md) => edit('notes', md)} />
             ) : (
               <MarkdownDoc
-                key={`${tab}-${revision}`}
+                key={`${tab}-${revision[tab]}`}
                 text={files[tab].text}
                 baseDir={baseDir}
                 onChange={(v) => edit(tab, v)}
@@ -121,6 +208,29 @@ function PanelBody({ workspaceId, topicId, title, path, onClose }: Props) {
         )}
       </div>
     </aside>
+  )
+}
+
+function HeaderButton({
+  title,
+  disabled,
+  onClick,
+  children,
+}: {
+  title: string
+  disabled?: boolean
+  onClick: () => void
+  children: React.ReactNode
+}) {
+  return (
+    <button
+      onClick={onClick}
+      title={title}
+      disabled={disabled}
+      className="rounded-lg p-1.5 text-slate-400 transition enabled:hover:bg-slate-100 enabled:hover:text-slate-700 disabled:opacity-35"
+    >
+      {children}
+    </button>
   )
 }
 

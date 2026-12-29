@@ -4,6 +4,11 @@
   --font-sans: "Inter", "Segoe UI Variable", "Segoe UI", system-ui, -apple-system, sans-serif;
 }
 
+/* The app only has a light look, even when the system uses a dark theme. */
+:root {
+  color-scheme: light;
+}
+
 html,
 body,
 #root {
@@ -121,4 +126,11 @@ body {
 }
 .react-flow__controls-button {
   @apply border-slate-100;
+}
+
+.react-flow__node {
+  transition: opacity 150ms ease;
+}
+.react-flow__node.dimmed:not(.selected) {
+  opacity: 0.25;
 }

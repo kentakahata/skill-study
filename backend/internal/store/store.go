@@ -7,6 +7,7 @@
 //	    layout.json     visual state: layout mode, manual positions, collapsed topics (edited by the app)
 //	    topics/<topic-id>/content.md, notes.md, references.md
 //	  .trash/           deleted topics are moved here, never erased
+//	  .history/         earlier versions of the study files
 package store
 
 import (
@@ -73,6 +74,9 @@ type WorkspaceInfo struct {
 type Store struct {
 	root string
 	mu   sync.Mutex
+
+	ownMu sync.Mutex
+	own   map[string]string // path -> version of the last write made by the store
 }
 
 // New opens (and if needed initializes) the knowledge folder at root.
@@ -81,11 +85,11 @@ func New(root string) (*Store, error) {
 	if err != nil {
 		return nil, err
 	}
-	s := &Store{root: abs}
+	s := &Store{root: abs, own: map[string]string{}}
 	if err := os.MkdirAll(s.workspacesDir(), 0o755); err != nil {
 		return nil, err
 	}
-	if err := createIfMissing(filepath.Join(abs, "config.json"), "{\n  \"version\": 1\n}\n"); err != nil {
+	if _, err := createIfMissing(filepath.Join(abs, "config.json"), "{\n  \"version\": 1\n}\n"); err != nil {
 		return nil, err
 	}
 	return s, nil
@@ -142,7 +146,7 @@ func (s *Store) CreateWorkspace(name string) (WorkspaceInfo, error) {
 		id = fmt.Sprintf("%s-%d", base, n)
 	}
 	m, _ := json.Marshal(Map{Version: 1, Name: name, Topics: []Topic{}, Links: []Link{}})
-	if err := writeJSON(filepath.Join(s.wsDir(id), "map.json"), m); err != nil {
+	if err := s.writeJSON(filepath.Join(s.wsDir(id), "map.json"), m); err != nil {
 		return WorkspaceInfo{}, err
 	}
 	if err := os.MkdirAll(filepath.Join(s.wsDir(id), "topics"), 0o755); err != nil {
@@ -164,8 +168,20 @@ func (s *Store) GetWorkspace(id string) (mapRaw, layoutRaw json.RawMessage, err 
 	if err != nil {
 		return nil, nil, err
 	}
-	if !json.Valid(mapRaw) {
-		return nil, nil, fmt.Errorf("map.json de %q não é um JSON válido", id)
+	// The file may have been edited by hand or by an AI tool: report problems
+	// clearly instead of showing a broken map.
+	var m Map
+	if err := json.Unmarshal(mapRaw, &m); err != nil {
+		return nil, nil, invalid("map.json de %q não é um JSON válido: %v", id, err)
+	}
+	if err := ValidateMap(&m); err != nil {
+		return nil, nil, invalid("map.json de %q: %v", id, err)
+	}
+	s.mu.Lock()
+	err = s.ensureTopicDirs(id, m.Topics)
+	s.mu.Unlock()
+	if err != nil {
+		return nil, nil, err
 	}
 	layoutRaw, err = os.ReadFile(filepath.Join(s.wsDir(id), "layout.json"))
 	if errors.Is(err, os.ErrNotExist) || (err == nil && !json.Valid(layoutRaw)) {
@@ -191,7 +207,7 @@ func (s *Store) SaveMap(id string, raw []byte) error {
 	if _, err := os.Stat(filepath.Join(s.wsDir(id), "map.json")); err != nil {
 		return ErrNotFound
 	}
-	if err := writeJSON(filepath.Join(s.wsDir(id), "map.json"), raw); err != nil {
+	if err := s.writeJSON(filepath.Join(s.wsDir(id), "map.json"), raw); err != nil {
 		return err
 	}
 	return s.ensureTopicDirs(id, m.Topics)
@@ -214,7 +230,7 @@ func (s *Store) SaveLayout(id string, raw []byte) error {
 	if _, err := os.Stat(filepath.Join(s.wsDir(id), "map.json")); err != nil {
 		return ErrNotFound
 	}
-	return writeJSON(filepath.Join(s.wsDir(id), "layout.json"), raw)
+	return s.writeJSON(filepath.Join(s.wsDir(id), "layout.json"), raw)
 }
 
 // TrashTopic moves a topic folder to .trash/<workspace>/<topic>-<timestamp>.
@@ -234,10 +250,19 @@ func (s *Store) TrashTopic(wsID, topicID string) error {
 		return err
 	}
 	dst := filepath.Join(dstDir, topicID+"-"+time.Now().Format("20060102-150405"))
-	return os.Rename(src, dst)
+	if err := renameRetry(src, dst); err != nil {
+		return err
+	}
+	// The history goes along, so a future topic with the same ID starts clean.
+	history := filepath.Join(s.root, ".history", wsID, topicID)
+	if _, err := os.Stat(history); err == nil {
+		return renameRetry(history, filepath.Join(dst, ".history"))
+	}
+	return nil
 }
 
-// EnsureAll creates missing topic folders for every workspace (run at startup).
+// EnsureAll creates missing topic folders for every workspace and records in
+// the history what changed while the app was closed (run at startup).
 func (s *Store) EnsureAll() error {
 	list, err := s.ListWorkspaces()
 	if err != nil {
@@ -248,7 +273,16 @@ func (s *Store) EnsureAll() error {
 		if err != nil {
 			continue
 		}
-		if err := s.ensureTopicDirs(w.ID, m.Topics); err != nil {
+		if ValidateMap(m) != nil {
+			continue // reported when the workspace is opened
+		}
+		s.mu.Lock()
+		err = s.ensureTopicDirs(w.ID, m.Topics)
+		for _, t := range m.Topics {
+			s.recordCurrent(w.ID, t.ID)
+		}
+		s.mu.Unlock()
+		if err != nil {
 			return err
 		}
 	}
@@ -279,7 +313,7 @@ func (s *Store) ensureTopicDirs(wsID string, topics []Topic) error {
 			"references.md": "",
 		}
 		for name, content := range files {
-			if err := createIfMissing(filepath.Join(dir, name), content); err != nil {
+			if err := s.createIfMissing(filepath.Join(dir, name), content); err != nil {
 				return err
 			}
 		}

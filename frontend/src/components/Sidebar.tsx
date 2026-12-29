@@ -1,5 +1,5 @@
 import { useRef, useState } from 'react'
-import { Plus, Settings, Waypoints } from 'lucide-react'
+import { Plus, Search, Settings, Waypoints } from 'lucide-react'
 import type { WorkspaceInfo } from '../lib/types'
 
 interface Props {
@@ -8,9 +8,10 @@ interface Props {
   onSelect: (id: string) => void
   onCreate: (name: string) => Promise<void>
   onOpenSettings: () => void
+  onSearch: () => void
 }
 
-export function Sidebar({ workspaces, activeId, onSelect, onCreate, onOpenSettings }: Props) {
+export function Sidebar({ workspaces, activeId, onSelect, onCreate, onOpenSettings, onSearch }: Props) {
   const [creating, setCreating] = useState(false)
   const [name, setName] = useState('')
   const [busy, setBusy] = useState(false)
@@ -38,11 +39,23 @@ export function Sidebar({ workspaces, activeId, onSelect, onCreate, onOpenSettin
 
   return (
     <aside className="flex w-60 shrink-0 flex-col border-r border-slate-200 bg-white">
-      <div className="flex items-center gap-2.5 px-5 pb-6 pt-5">
+      <div className="flex items-center gap-2.5 px-5 pb-5 pt-5">
         <div className="flex h-8 w-8 items-center justify-center rounded-lg bg-gradient-to-br from-violet-600 to-indigo-500 text-white shadow-sm">
           <Waypoints size={17} strokeWidth={2.2} />
         </div>
         <span className="text-[15px] font-semibold tracking-tight text-slate-900">Skill Study</span>
+      </div>
+
+      <div className="px-3 pb-6">
+        <button
+          onClick={onSearch}
+          title="Buscar em todos os espaços (Ctrl+K)"
+          className="flex w-full items-center gap-2.5 rounded-lg border border-slate-200 px-2.5 py-1.5 text-sm text-slate-400 transition hover:border-violet-300 hover:text-slate-600"
+        >
+          <Search size={15} />
+          Buscar
+          <kbd className="ml-auto rounded bg-slate-100 px-1.5 py-0.5 font-sans text-[10px] text-slate-400">Ctrl K</kbd>
+        </button>
       </div>
 
       <div className="flex items-center justify-between px-5 pb-2">

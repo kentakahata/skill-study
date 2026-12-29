@@ -13,18 +13,24 @@ import (
 
 const maxBody = 5 << 20 // 5 MiB
 
+// AppName lets a second launch recognize that the app is already running.
+const AppName = "skill-study"
+
 type API struct {
-	store *store.Store
+	store    *store.Store
+	shutdown func()
 }
 
-// Handler returns the routes of the API.
-func Handler(s *store.Store) http.Handler {
-	a := &API{store: s}
+// Handler returns the routes of the API. Changes made outside the app are
+// streamed from hub at /api/events. shutdown closes the app.
+func Handler(s *store.Store, hub *Hub, shutdown func()) http.Handler {
+	a := &API{store: s, shutdown: shutdown}
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /api/health", func(w http.ResponseWriter, r *http.Request) {
-		writeJSON(w, http.StatusOK, map[string]string{"status": "ok"})
+		writeJSON(w, http.StatusOK, map[string]string{"status": "ok", "app": AppName})
 	})
 	mux.HandleFunc("GET /api/config", a.config)
+	mux.HandleFunc("GET /api/events", hub.serve)
 	mux.HandleFunc("GET /api/workspaces", a.listWorkspaces)
 	mux.HandleFunc("POST /api/workspaces", a.createWorkspace)
 	mux.HandleFunc("GET /api/workspaces/{ws}", a.getWorkspace)
@@ -33,6 +39,13 @@ func Handler(s *store.Store) http.Handler {
 	mux.HandleFunc("POST /api/workspaces/{ws}/topics/{topic}/trash", a.trashTopic)
 	mux.HandleFunc("GET /api/workspaces/{ws}/topics/{topic}/files", a.getTopicFiles)
 	mux.HandleFunc("PUT /api/workspaces/{ws}/topics/{topic}/files/{name}", a.saveTopicFile)
+	mux.HandleFunc("GET /api/workspaces/{ws}/topics/{topic}/files/{name}/history", a.listVersions)
+	mux.HandleFunc("GET /api/workspaces/{ws}/topics/{topic}/files/{name}/history/{id}", a.readVersion)
+	mux.HandleFunc("GET /api/workspaces/{ws}/summary", a.summary)
+	mux.HandleFunc("GET /api/search", a.search)
+	mux.HandleFunc("GET /api/export", a.export)
+	mux.HandleFunc("POST /api/import", a.importZip)
+	mux.HandleFunc("POST /api/shutdown", a.quit)
 	mux.HandleFunc("GET /api/images/{path...}", a.image)
 	return mux
 }
@@ -51,12 +64,20 @@ func (a *API) saveTopicFile(w http.ResponseWriter, r *http.Request) {
 		Text        string `json:"text"`
 		BaseVersion string `json:"baseVersion"`
 		Force       bool   `json:"force"`
+		Restore     bool   `json:"restore"` // text comes from an earlier version
 	}
 	if err := json.NewDecoder(io.LimitReader(r.Body, maxBody)).Decode(&req); err != nil {
 		writeError(w, &store.ValidationError{Msg: "corpo inválido"})
 		return
 	}
-	version, err := a.store.WriteTopicFile(r.PathValue("ws"), r.PathValue("topic"), r.PathValue("name"), req.Text, req.BaseVersion, req.Force)
+	ws, topic, name := r.PathValue("ws"), r.PathValue("topic"), r.PathValue("name")
+	var version string
+	var err error
+	if req.Restore {
+		version, err = a.store.RestoreTopicFile(ws, topic, name, req.Text, req.BaseVersion)
+	} else {
+		version, err = a.store.WriteTopicFile(ws, topic, name, req.Text, req.BaseVersion, req.Force)
+	}
 	var conflict *store.ConflictError
 	if errors.As(err, &conflict) {
 		writeJSON(w, http.StatusConflict, map[string]any{"error": err.Error(), "current": conflict.Current})
