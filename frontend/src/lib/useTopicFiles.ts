@@ -97,7 +97,7 @@ export function useTopicFiles(workspaceId: string, topicId: string) {
         setStatusOf(name, 'saving')
         try {
           const result = await api.saveTopicFile(
-            workspaceId, topicId, name, text.current[name], version.current[name], force, keepalive,
+            workspaceId, topicId, name, text.current[name], version.current[name], { force, keepalive },
           )
           if (result.ok) {
             version.current[name] = result.version
@@ -150,8 +150,35 @@ export function useTopicFiles(workspaceId: string, topicId: string) {
       for (const n of NAMES) {
         if (timers.current[n] !== undefined) save(n, { keepalive })
       }
+      return Promise.all(NAMES.map((n) => inFlight.current[n]))
     },
     [save],
+  )
+
+  /**
+   * Replaces a file with the text of an earlier version. Pending edits are
+   * saved first, so they stay in the history. Resolves to false if the file
+   * could not be saved or changed on disk meanwhile.
+   */
+  const restore = useCallback(
+    async (name: TopicFileName, value: string): Promise<boolean> => {
+      await flush()
+      if (statusRef.current[name] !== 'saved') return false
+      let restored = false
+      const run = inFlight.current[name].then(async () => {
+        try {
+          const result = await api.saveTopicFile(workspaceId, topicId, name, value, version.current[name], { restore: true })
+          restored = result.ok
+          replaceFromDisk(name, result.ok ? { text: value, version: result.version } : result.current)
+        } catch {
+          // The file keeps its current text; the caller reports it.
+        }
+      })
+      inFlight.current[name] = run
+      await run
+      return restored
+    },
+    [flush, workspaceId, topicId],
   )
 
   // Leaving the topic or closing the tab must not lose the last keystrokes.
@@ -164,5 +191,5 @@ export function useTopicFiles(workspaceId: string, topicId: string) {
     }
   }, [flush])
 
-  return { files, loadError, status, conflicts, revision, edit, flush, resolveConflict }
+  return { files, loadError, status, conflicts, revision, edit, flush, restore, resolveConflict }
 }

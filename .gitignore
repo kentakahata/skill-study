@@ -1,6 +1,7 @@
 # Dependências e build
 node_modules/
 frontend/dist/
+bin/
 *.tsbuildinfo
 
 # Pasta de conhecimento: seus estudos ficam só no seu PC

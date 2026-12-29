@@ -122,3 +122,10 @@ body {
 .react-flow__controls-button {
   @apply border-slate-100;
 }
+
+.react-flow__node {
+  transition: opacity 150ms ease;
+}
+.react-flow__node.dimmed:not(.selected) {
+  opacity: 0.25;
+}

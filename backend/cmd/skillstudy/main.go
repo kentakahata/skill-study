@@ -2,11 +2,16 @@
 package main
 
 import (
+	"encoding/json"
 	"flag"
+	"io"
 	"log"
+	"net"
 	"net/http"
 	"os"
+	"os/exec"
 	"path/filepath"
+	"runtime"
 	"time"
 
 	"skillstudy/internal/api"
@@ -17,8 +22,30 @@ func main() {
 	addr := flag.String("addr", "127.0.0.1:5174", "endereço do servidor (apenas local)")
 	data := flag.String("data", "../knowledge", "pasta de conhecimento")
 	static := flag.String("static", "../frontend/dist", "pasta do frontend compilado (opcional)")
+	open := flag.Bool("open", false, "abrir no navegador; se o app já estiver aberto, só mostra a página")
+	logFile := flag.String("log", "", "gravar as mensagens neste arquivo (usado pelo atalho, que não tem janela)")
 	flag.Parse()
 
+	url := "http://" + *addr
+	if _, port, err := net.SplitHostPort(*addr); err == nil {
+		url = "http://localhost:" + port
+	}
+	if *open && alreadyRunning(*addr) {
+		openBrowser(url)
+		return
+	}
+	// Only now: a second launch must not erase the log of the running app.
+	if *logFile != "" {
+		if f, err := os.Create(*logFile); err == nil {
+			log.SetOutput(f)
+		}
+	}
+
+	// Taking the port first guarantees a single instance over the same folder.
+	listener, err := net.Listen("tcp", *addr)
+	if err != nil {
+		log.Fatalf("não foi possível usar o endereço %s: %v", *addr, err)
+	}
 	s, err := store.New(*data)
 	if err != nil {
 		log.Fatalf("não foi possível abrir a pasta de conhecimento: %v", err)
@@ -34,15 +61,52 @@ func main() {
 	hub := api.NewHub()
 	go s.Watch(nil, time.Second, hub.Publish)
 
+	shutdown := func() {
+		log.Print("encerrado pelo usuário")
+		// Let the response and any last save finish.
+		time.AfterFunc(500*time.Millisecond, func() { os.Exit(0) })
+	}
 	mux := http.NewServeMux()
-	mux.Handle("/api/", api.Handler(s, hub))
+	mux.Handle("/api/", api.Handler(s, hub, shutdown))
 	if info, err := os.Stat(*static); err == nil && info.IsDir() {
 		mux.Handle("/", spa(*static))
 		log.Printf("servindo o frontend de %s", *static)
 	}
 
-	log.Printf("Skill Study em http://%s  (dados: %s)", *addr, s.Root())
-	log.Fatal(http.ListenAndServe(*addr, mux))
+	log.Printf("Skill Study em %s  (dados: %s)", url, s.Root())
+	if *open {
+		openBrowser(url)
+	}
+	log.Fatal(http.Serve(listener, mux))
+}
+
+// alreadyRunning reports whether Skill Study answers at addr.
+func alreadyRunning(addr string) bool {
+	client := http.Client{Timeout: 2 * time.Second}
+	res, err := client.Get("http://" + addr + "/api/health")
+	if err != nil {
+		return false
+	}
+	defer res.Body.Close()
+	var body struct {
+		App string `json:"app"`
+	}
+	return json.NewDecoder(io.LimitReader(res.Body, 1024)).Decode(&body) == nil && body.App == api.AppName
+}
+
+func openBrowser(url string) {
+	var cmd *exec.Cmd
+	switch runtime.GOOS {
+	case "windows":
+		cmd = exec.Command("rundll32", "url.dll,FileProtocolHandler", url)
+	case "darwin":
+		cmd = exec.Command("open", url)
+	default:
+		cmd = exec.Command("xdg-open", url)
+	}
+	if err := cmd.Start(); err != nil {
+		log.Printf("abra %s no navegador (%v)", url, err)
+	}
 }
 
 // spa serves the built frontend, falling back to index.html.

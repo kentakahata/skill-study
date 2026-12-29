@@ -26,6 +26,7 @@ knowledge/
 │               ├── notes.md        ← ANOTAÇÕES PESSOAIS (não mexer)
 │               ├── references.md   ← fontes e links
 │               └── images/         ← imagens do tópico (opcional)
+├── .history/                ← versões anteriores dos arquivos (não mexer)
 └── .trash/                  ← tópicos excluídos (não mexer)
 ```
 
@@ -34,7 +35,8 @@ knowledge/
 1. **Nunca altere `notes.md`.** São as anotações pessoais da pessoa. Pode lê-las
    para entender o que ela já sabe, dúvidas e interesses, mas não escreva,
    reformate, mova nem apague. Isso vale mesmo se o pedido parecer exigir.
-2. **Nunca apague nem renomeie pastas de tópicos**, e nunca mexa em `.trash/`.
+2. **Nunca apague nem renomeie pastas de tópicos**, e nunca mexa em `.trash/`
+   nem em `.history/` (o app guarda ali as versões anteriores sozinho).
    Para remover um tópico, peça à pessoa que o exclua pelo app.
 3. **Não mude o `id` de um tópico existente.** Para renomear, mude só `title`.
 4. **Não edite `layout.json`.** É o estado visual do app.

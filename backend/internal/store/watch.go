@@ -87,6 +87,11 @@ func (s *Store) eventsFor(p string, add func(Event)) {
 	case len(parts) == 2 && parts[1] == "layout.json":
 		add(Event{Type: "layout", Workspace: ws})
 	case len(parts) == 4 && parts[1] == "topics":
+		if ValidID(ws) && ValidID(parts[2]) {
+			s.mu.Lock()
+			s.recordCurrent(ws, parts[2])
+			s.mu.Unlock()
+		}
 		add(Event{Type: "file", Workspace: ws, Topic: parts[2], File: strings.TrimSuffix(parts[3], ".md")})
 	}
 }

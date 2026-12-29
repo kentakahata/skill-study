@@ -95,6 +95,16 @@ func (s *Store) ReadTopicFiles(wsID, topicID string) (map[string]TopicFile, erro
 // WriteTopicFile saves one study file. Unless force is set, it refuses to
 // overwrite a file whose current version differs from baseVersion.
 func (s *Store) WriteTopicFile(wsID, topicID, name, text, baseVersion string, force bool) (string, error) {
+	return s.writeTopicFile(wsID, topicID, name, text, baseVersion, force, false)
+}
+
+// RestoreTopicFile saves the text of an earlier version, as a version of its
+// own in the history. It checks baseVersion like WriteTopicFile.
+func (s *Store) RestoreTopicFile(wsID, topicID, name, text, baseVersion string) (string, error) {
+	return s.writeTopicFile(wsID, topicID, name, text, baseVersion, false, true)
+}
+
+func (s *Store) writeTopicFile(wsID, topicID, name, text, baseVersion string, force, checkpoint bool) (string, error) {
 	if !isTopicFile(name) {
 		return "", ErrNotFound
 	}
@@ -111,10 +121,15 @@ func (s *Store) WriteTopicFile(wsID, topicID, name, text, baseVersion string, fo
 	if !force && current.Version != baseVersion {
 		return "", &ConflictError{Current: current}
 	}
+	// Whatever is about to be replaced stays in the history.
+	if current.Version != "" {
+		s.recordOrLog(wsID, topicID, name, []byte(current.Text), OriginExternal, false)
+	}
 	data := []byte(text)
 	if err := s.writeFile(p, data); err != nil {
 		return "", err
 	}
+	s.recordOrLog(wsID, topicID, name, data, OriginApp, checkpoint)
 	return versionOf(data), nil
 }
 

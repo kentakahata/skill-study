@@ -2,28 +2,32 @@ import { useCallback, useEffect, useState } from 'react'
 import { ReactFlowProvider } from '@xyflow/react'
 import { Sidebar } from './components/Sidebar'
 import { MapView } from './components/MapView'
-import { Button, Dialog } from './components/Dialog'
+import { Button } from './components/Dialog'
+import { SearchDialog } from './components/SearchDialog'
+import { SettingsDialog } from './components/SettingsDialog'
 import { api } from './lib/api'
 import { useFileEvents } from './lib/events'
+import { useNavigation } from './lib/navigation'
 import type { WorkspaceInfo } from './lib/types'
 
 const ACTIVE_KEY = 'skillstudy.activeWorkspace'
 
 export default function App() {
   const [workspaces, setWorkspaces] = useState<WorkspaceInfo[] | null>(null)
-  const [activeId, setActiveId] = useState<string | null>(() => localStorage.getItem(ACTIVE_KEY))
+  const nav = useNavigation()
+  const activeId = nav.route.workspace
   const [toast, setToast] = useState<string | null>(null)
-  const [settings, setSettings] = useState<{ dataDir: string } | null>(null)
+  const [settings, setSettings] = useState(false)
+  const [searching, setSearching] = useState(false)
+  const [closed, setClosed] = useState(false)
   const [offline, setOffline] = useState(false)
 
   const showError = useCallback((msg: string) => setToast(msg), [])
 
   const refreshWorkspaces = useCallback(async () => {
     try {
-      const list = await api.listWorkspaces()
-      setWorkspaces(list)
+      setWorkspaces(await api.listWorkspaces())
       setOffline(false)
-      setActiveId((current) => (current && list.some((w) => w.id === current) ? current : (list[0]?.id ?? null)))
     } catch {
       setOffline(true)
     }
@@ -38,9 +42,30 @@ export default function App() {
     if (events.some((e) => e.type === 'workspaces' || e.type === 'resync')) refreshWorkspaces()
   })
 
+  // Without a valid workspace in the address, open the last one used.
+  const { replace } = nav
   useEffect(() => {
-    if (activeId) localStorage.setItem(ACTIVE_KEY, activeId)
-  }, [activeId])
+    if (!workspaces) return
+    const exists = (id: string | null) => workspaces.some((w) => w.id === id)
+    if (activeId && exists(activeId)) {
+      localStorage.setItem(ACTIVE_KEY, activeId)
+      return
+    }
+    const last = localStorage.getItem(ACTIVE_KEY)
+    replace(exists(last) ? last : (workspaces[0]?.id ?? null))
+  }, [workspaces, activeId, replace])
+
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      // In the Markdown editor Ctrl+K inserts a link (and prevents the default).
+      if (e.defaultPrevented || !(e.ctrlKey || e.metaKey) || e.key.toLowerCase() !== 'k') return
+      e.preventDefault()
+      setSettings(false)
+      setSearching(true)
+    }
+    window.addEventListener('keydown', onKey)
+    return () => window.removeEventListener('keydown', onKey)
+  }, [])
 
   useEffect(() => {
     if (!toast) return
@@ -52,18 +77,31 @@ export default function App() {
     try {
       const info = await api.createWorkspace(name)
       await refreshWorkspaces()
-      setActiveId(info.id)
+      nav.open(info.id)
     } catch (e) {
       showError((e as Error).message)
     }
   }
 
-  const openSettings = async () => {
-    try {
-      setSettings(await api.config())
-    } catch (e) {
-      showError((e as Error).message)
-    }
+  const imported = async (added: WorkspaceInfo[]) => {
+    setSettings(false)
+    await refreshWorkspaces()
+    if (added[0]) nav.open(added[0].id)
+    setToast(added.length === 1 ? `“${added[0].name}” importado` : `${added.length} espaços importados`)
+  }
+
+  const quit = () => {
+    setSettings(false)
+    setClosed(true) // closing the map saves whatever is pending
+    window.setTimeout(() => api.shutdown().catch(() => {}), 600)
+  }
+
+  if (closed) {
+    return (
+      <CenterMessage title="Skill Study encerrado">
+        Pode fechar esta aba; para voltar, use o atalho do Skill Study.
+      </CenterMessage>
+    )
   }
 
   const active = workspaces?.find((w) => w.id === activeId)
@@ -73,16 +111,17 @@ export default function App() {
       <Sidebar
         workspaces={workspaces ?? []}
         activeId={activeId}
-        onSelect={setActiveId}
+        onSelect={(id) => id !== activeId && nav.open(id)}
         onCreate={createWorkspace}
-        onOpenSettings={openSettings}
+        onOpenSettings={() => setSettings(true)}
+        onSearch={() => setSearching(true)}
       />
 
       <main className="relative flex-1">
         {offline ? (
           <CenterMessage title="Servidor local indisponível">
-            Inicie o backend (<code className="rounded bg-slate-100 px-1">go run ./cmd/skillstudy</code> na pasta
-            backend) e recarregue a página.
+            Abra o app pelo atalho do Skill Study (ou, na pasta backend, com{' '}
+            <code className="rounded bg-slate-100 px-1">go run ./cmd/skillstudy</code>) e tente novamente.
             <div className="mt-4">
               <Button variant="primary" onClick={refreshWorkspaces}>
                 Tentar novamente
@@ -91,7 +130,15 @@ export default function App() {
           </CenterMessage>
         ) : active ? (
           <ReactFlowProvider key={active.id}>
-            <MapView workspaceId={active.id} onError={showError} />
+            <MapView
+              workspaceId={active.id}
+              focus={nav.focus}
+              onVisit={(topic) => nav.visited(active.id, topic)}
+              onOpen={nav.open}
+              canGoBack={nav.canGoBack}
+              canGoForward={nav.canGoForward}
+              onError={showError}
+            />
           </ReactFlowProvider>
         ) : workspaces ? (
           <CenterMessage title="Nenhum espaço selecionado">
@@ -106,24 +153,8 @@ export default function App() {
         )}
       </main>
 
-      {settings && (
-        <Dialog
-          title="Configurações"
-          onClose={() => setSettings(null)}
-          actions={
-            <Button variant="primary" onClick={() => setSettings(null)}>
-              Fechar
-            </Button>
-          }
-        >
-          <p className="mb-2">Pasta de conhecimento:</p>
-          <code className="block break-all rounded-lg bg-slate-50 px-3 py-2 text-xs text-slate-700">{settings.dataDir}</code>
-          <p className="mt-3">
-            Cada espaço é uma pasta com <code>map.json</code> (tópicos e conexões), <code>layout.json</code> (posições) e
-            uma pasta por tópico. Tópicos excluídos vão para <code>.trash</code>.
-          </p>
-        </Dialog>
-      )}
+      {settings && <SettingsDialog active={active} onImported={imported} onQuit={quit} onClose={() => setSettings(false)} />}
+      {searching && <SearchDialog onOpen={nav.open} onClose={() => setSearching(false)} />}
     </div>
   )
 }

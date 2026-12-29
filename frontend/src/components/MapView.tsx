@@ -17,16 +17,20 @@ import {
   type OnNodesChange,
 } from '@xyflow/react'
 import { AlertTriangle, Maximize2, Sparkles } from 'lucide-react'
-import { api } from '../lib/api'
+import { api, type TopicFileName, type TopicSummary } from '../lib/api'
+import { useFileEvents } from '../lib/events'
+import { matchingTopics, type FilterId } from '../lib/filters'
 import { uniqueId } from '../lib/ids'
 import { autoLayout, nodeWidth } from '../lib/layout'
+import type { Focus } from '../lib/navigation'
 import { linkKey, ROOT_ID, type KnowledgeMap, type Layout, type LayoutMode, type Link, type Topic, type XY } from '../lib/types'
 import { useWorkspace } from '../lib/useWorkspace'
 import { Button, Dialog } from './Dialog'
 import { LinkEdge } from './LinkEdge'
 import { DRAFT_ID, MapActionsContext, type MapActions, type TopicFlowNode } from './mapContext'
+import { MapFilters } from './MapFilters'
 import { TopicNode } from './TopicNode'
-import { TopicPanel } from './panel/TopicPanel'
+import { TopicPanel, type RelatedTopic, type TopicRef } from './panel/TopicPanel'
 
 const nodeTypes = { topic: TopicNode }
 const edgeTypes = { link: LinkEdge }
@@ -36,12 +40,22 @@ const FIT_PADDING = { top: '70px', right: '120px', bottom: '50px', left: '40px' 
 const TREE_EDGE_STYLE = { stroke: '#cbd5e1', strokeWidth: 1.5 }
 const LINK_MARKER = { type: MarkerType.ArrowClosed, color: '#60a5fa', width: 16, height: 16 }
 
+const TAB_KEY = 'skillstudy.panelTab'
+
 interface Props {
   workspaceId: string
+  /** Topic to show, when navigation starts outside the map (search, Back…). */
+  focus: Focus | null
+  /** The user opened a topic on the map, or closed the panel (null). */
+  onVisit: (topic: string | null) => void
+  onOpen: (workspace: string, topic: string) => void
+  canGoBack: boolean
+  canGoForward: boolean
   onError: (msg: string) => void
 }
 
-export function MapView({ workspaceId, onError }: Props) {
+export function MapView(props: Props) {
+  const { workspaceId, onError } = props
   const ws = useWorkspace(workspaceId, onError)
   if (ws.loadError) {
     return (
@@ -57,13 +71,12 @@ export function MapView({ workspaceId, onError }: Props) {
   if (!ws.map || !ws.layout) return null
   return (
     <MapCanvas
-      workspaceId={workspaceId}
+      {...props}
       map={ws.map}
       layout={ws.layout}
       updateMap={ws.updateMap}
       updateLayout={ws.updateLayout}
       syncError={ws.syncError}
-      onError={onError}
     />
   )
 }
@@ -106,7 +119,8 @@ function withoutSuggested<T extends Topic | Link>(item: T): T {
   return rest as T
 }
 
-function MapCanvas({ workspaceId, map, layout, updateMap, updateLayout, syncError, onError }: CanvasProps) {
+function MapCanvas(props: CanvasProps) {
+  const { workspaceId, map, layout, updateMap, updateLayout, syncError, focus, onVisit, onOpen, onError } = props
   const rf = useReactFlow<TopicFlowNode, Edge>()
   const [editingId, setEditingId] = useState<string | null>(null)
   const [draft, setDraft] = useState<Draft | null>(null)
@@ -156,6 +170,43 @@ function MapCanvas({ workspaceId, map, layout, updateMap, updateLayout, syncErro
     const visible = map.topics.filter((t) => !isHidden(t))
     return draft ? [...visible, { id: DRAFT_ID, title: 'Novo tópico', parent: draft.parent }] : visible
   }, [map.topics, topicsById, collapsed, draft])
+
+  // ---- Filters ---------------------------------------------------------------
+
+  const [filter, setFilter] = useState<FilterId | null>(null)
+  const [showLinks, setShowLinks] = useState(true)
+  const [summary, setSummary] = useState<Record<string, TopicSummary> | null>(null)
+  const [panelTopicId, setPanelTopicId] = useState<string | null>(null)
+
+  const loadSummary = useCallback(() => {
+    api.summary(workspaceId).then(setSummary, () => {}) // on failure the last one stays
+  }, [workspaceId])
+  // Moving to another topic refreshes it: the previous one may have been edited.
+  useEffect(() => {
+    if (!filter) return
+    loadSummary()
+    const later = window.setTimeout(loadSummary, 1000) // after that topic's last autosave
+    return () => window.clearTimeout(later)
+  }, [filter, panelTopicId, map.topics, loadSummary])
+  useFileEvents((events) => {
+    if (filter && events.some((e) => e.type === 'resync' || (e.type === 'file' && e.workspace === workspaceId))) loadSummary()
+  })
+
+  const matching = useMemo(() => (filter && summary ? matchingTopics(filter, map, summary) : null), [filter, map, summary])
+
+  /** Topics on screen that stay highlighted: matches, or collapsed topics hiding one. */
+  const highlighted = useMemo(() => {
+    if (!matching) return null
+    const out = new Set(matching)
+    for (const id of matching) {
+      const seen = new Set<string>()
+      for (let p = topicsById.get(id)?.parent; p && !seen.has(p); p = topicsById.get(p)?.parent) {
+        seen.add(p)
+        if (collapsed.has(p)) out.add(p)
+      }
+    }
+    return out
+  }, [matching, topicsById, collapsed])
 
   const autoPositions = useMemo(() => autoLayout(map.name, visibleTopics), [map.name, visibleTopics])
 
@@ -212,6 +263,7 @@ function MapCanvas({ workspaceId, map, layout, updateMap, updateLayout, syncErro
         position: positionOf(t.id),
         deletable: false,
         draggable: !isDraft,
+        className: highlighted && !isDraft && !highlighted.has(t.id) ? 'dimmed' : undefined,
         data: {
           title: isDraft ? '' : t.title,
           kind: isDraft ? 'draft' : t.parent ? 'topic' : 'category',
@@ -224,7 +276,7 @@ function MapCanvas({ workspaceId, map, layout, updateMap, updateLayout, syncErro
       }
     })
     return [root, ...topics]
-  }, [map.name, map.topics, topicsById, visibleTopics, layout.mode, layout.positions, autoPositions, draft, childCount, collapsed, editingId])
+  }, [map.name, map.topics, topicsById, visibleTopics, layout.mode, layout.positions, autoPositions, draft, childCount, collapsed, editingId, highlighted])
 
   const builtEdges = useMemo<Edge[]>(() => {
     const visible = new Set(visibleTopics.map((t) => t.id))
@@ -236,8 +288,9 @@ function MapCanvas({ workspaceId, map, layout, updateMap, updateLayout, syncErro
       selectable: false,
       deletable: false,
       focusable: false,
-      style: TREE_EDGE_STYLE,
+      style: highlighted ? { ...TREE_EDGE_STYLE, opacity: 0.4 } : TREE_EDGE_STYLE,
     }))
+    if (!showLinks) return tree
     // Links to other workspaces ("ws:topic") have no node here and are not drawn yet.
     const links: Edge[] = map.links.flatMap((l, index) =>
       visible.has(l.from) && visible.has(l.to)
@@ -247,12 +300,20 @@ function MapCanvas({ workspaceId, map, layout, updateMap, updateLayout, syncErro
             source: l.from,
             target: l.to,
             markerEnd: LINK_MARKER,
-            data: { index, label: l.label ?? '', bend: layout.linkBends?.[linkKey(l)], suggested: l.suggested === true },
+            data: {
+              index,
+              label: l.label ?? '',
+              bend: layout.linkBends?.[linkKey(l)],
+              suggested: l.suggested === true,
+              dimmed:
+                highlighted !== null &&
+                (filter === 'suggested' ? l.suggested !== true : !(highlighted.has(l.from) && highlighted.has(l.to))),
+            },
           }]
         : [],
     )
     return [...tree, ...links]
-  }, [visibleTopics, map.links, layout.linkBends])
+  }, [visibleTopics, map.links, layout.linkBends, highlighted, filter, showLinks])
 
   // ---- React Flow state (keeps selection and in-progress drags) ------------
 
@@ -260,8 +321,9 @@ function MapCanvas({ workspaceId, map, layout, updateMap, updateLayout, syncErro
   const [edges, setEdges] = useState<Edge[]>(builtEdges)
 
   useEffect(() => {
-    const forced = selectNext.current
-    selectNext.current = null
+    // A topic inside a collapsed one is only built after the layout expands it.
+    const forced = builtNodes.some((n) => n.id === selectNext.current) ? selectNext.current : null
+    if (forced) selectNext.current = null
     setNodes((prev) => {
       const selected = forced ? new Set([forced]) : new Set(prev.filter((n) => n.selected).map((n) => n.id))
       return builtNodes.map((n) => (selected.has(n.id) ? { ...n, selected: true } : n))
@@ -279,12 +341,58 @@ function MapCanvas({ workspaceId, map, layout, updateMap, updateLayout, syncErro
 
   // The side panel follows the selected topic and stays open on the last one
   // (clicking the empty map does not close it; its X button does).
-  const [panelTopicId, setPanelTopicId] = useState<string | null>(null)
+  const onVisitRef = useRef(onVisit)
+  onVisitRef.current = onVisit
   useEffect(() => {
     const selected = nodes.filter((n) => n.selected)
     const only = selected.length === 1 ? selected[0] : undefined
-    if (only && (only.data.kind === 'topic' || only.data.kind === 'category')) setPanelTopicId(only.id)
+    if (only && (only.data.kind === 'topic' || only.data.kind === 'category')) {
+      setPanelTopicId(only.id)
+      onVisitRef.current(only.id)
+    }
   }, [nodes])
+
+  const [tab, setTab] = useState<TopicFileName>(() => (localStorage.getItem(TAB_KEY) as TopicFileName) || 'content')
+  useEffect(() => localStorage.setItem(TAB_KEY, tab), [tab])
+
+  // Show the topic asked for by the search, Back/Forward or a link in the panel:
+  // expand what hides it, select it, open its panel and bring it into view.
+  useEffect(() => {
+    if (!focus) return
+    const id = focus.topic
+    const topics = new Map(mapRef.current.topics.map((t) => [t.id, t]))
+    if (id !== null && !topics.has(id)) return // deleted since then
+    if (focus.tab) setTab(focus.tab)
+    setPanelTopicId(id)
+    setNodes((ns) => ns.map((n) => (!!n.selected === (n.id === id) ? n : { ...n, selected: n.id === id })))
+    setEdges((es) => es.map((e) => (e.selected ? { ...e, selected: false } : e)))
+    if (id === null) return
+
+    const ancestors = new Set<string>()
+    for (let p = topics.get(id)?.parent; p && !ancestors.has(p); p = topics.get(p)?.parent) ancestors.add(p)
+    if (layoutRef.current.collapsed.some((c) => ancestors.has(c))) {
+      selectNext.current = id
+      updateLayout((l) => ({ ...l, collapsed: l.collapsed.filter((c) => !ancestors.has(c)) }))
+    }
+    // The node may still have to be built and measured, and the panel to open.
+    let tries = 0
+    let timer = window.setTimeout(function center() {
+      const node = rf.getNode(id)
+      if (node?.measured?.width) {
+        const { x, y } = node.position
+        rf.setCenter(x + node.measured.width / 2, y + (node.measured.height ?? 40) / 2, {
+          zoom: Math.max(rf.getZoom(), 0.8),
+          duration: 400,
+        })
+      } else if (++tries < 40) timer = window.setTimeout(center, 50)
+    }, 150)
+    return () => window.clearTimeout(timer)
+  }, [focus, rf, updateLayout])
+
+  const openTopic = (ref: string) => {
+    const [ws, topic] = ref.includes(':') ? ref.split(':') : [workspaceId, ref]
+    onOpen(ws, topic)
+  }
   const onEdgesChange = useCallback<OnEdgesChange<Edge>>((changes) => setEdges((e) => changes.applyTo(e)), [])
 
   // ---- Actions ---------------------------------------------------------------
@@ -546,14 +654,22 @@ function MapCanvas({ workspaceId, map, layout, updateMap, updateLayout, syncErro
 
   const panelTopic = panelTopicId ? topicsById.get(panelTopicId) : undefined
   const panelPath = useMemo(() => {
-    const path: string[] = []
+    const path: TopicRef[] = []
     const seen = new Set<string>()
     for (let p = panelTopic?.parent; p && !seen.has(p); p = topicsById.get(p)?.parent) {
       seen.add(p)
-      path.unshift(topicsById.get(p)?.title ?? p)
+      path.unshift({ id: p, title: topicsById.get(p)?.title ?? p })
     }
     return path
   }, [panelTopic, topicsById])
+  const panelRelated = useMemo<RelatedTopic[]>(() => {
+    const title = (id: string) => topicsById.get(id)?.title ?? id.replace(':', ' › ')
+    return map.links.flatMap<RelatedTopic>((l) => {
+      if (l.from === panelTopicId) return [{ id: l.to, title: title(l.to), label: l.label ?? '', incoming: false }]
+      if (l.to === panelTopicId) return [{ id: l.from, title: title(l.from), label: l.label ?? '', incoming: true }]
+      return []
+    })
+  }, [map.links, panelTopicId, topicsById])
 
   return (
     <MapActionsContext.Provider value={actions}>
@@ -620,6 +736,13 @@ function MapCanvas({ workspaceId, map, layout, updateMap, updateLayout, syncErro
 
         <Panel position="top-right">
           <div className="flex items-center gap-2">
+            <MapFilters
+              filter={filter}
+              matches={matching?.size ?? null}
+              showLinks={showLinks}
+              onFilter={setFilter}
+              onShowLinks={setShowLinks}
+            />
             <div className="flex rounded-xl border border-slate-200 bg-white p-1 shadow-sm">
               {(['auto', 'free'] as const).map((m) => (
                 <button
@@ -659,10 +782,21 @@ function MapCanvas({ workspaceId, map, layout, updateMap, updateLayout, syncErro
           topicId={panelTopic.id}
           title={panelTopic.title}
           path={panelPath}
+          related={panelRelated}
+          tab={tab}
+          onTab={setTab}
+          onOpenTopic={openTopic}
+          canGoBack={props.canGoBack}
+          canGoForward={props.canGoForward}
           suggested={panelTopic.suggested === true}
           onAccept={() => actions.acceptTopic(panelTopic.id)}
           onReject={() => actions.rejectTopic(panelTopic.id)}
-          onClose={() => setPanelTopicId(null)}
+          onClose={() => {
+            // Unselected too, so that clicking the topic again reopens the panel.
+            setNodes((ns) => ns.map((n) => (n.selected ? { ...n, selected: false } : n)))
+            setPanelTopicId(null)
+            onVisit(null)
+          }}
         />
       )}
       </div>

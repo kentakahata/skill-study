@@ -7,6 +7,7 @@
 //	    layout.json     visual state: layout mode, manual positions, collapsed topics (edited by the app)
 //	    topics/<topic-id>/content.md, notes.md, references.md
 //	  .trash/           deleted topics are moved here, never erased
+//	  .history/         earlier versions of the study files
 package store
 
 import (
@@ -249,10 +250,19 @@ func (s *Store) TrashTopic(wsID, topicID string) error {
 		return err
 	}
 	dst := filepath.Join(dstDir, topicID+"-"+time.Now().Format("20060102-150405"))
-	return os.Rename(src, dst)
+	if err := renameRetry(src, dst); err != nil {
+		return err
+	}
+	// The history goes along, so a future topic with the same ID starts clean.
+	history := filepath.Join(s.root, ".history", wsID, topicID)
+	if _, err := os.Stat(history); err == nil {
+		return renameRetry(history, filepath.Join(dst, ".history"))
+	}
+	return nil
 }
 
-// EnsureAll creates missing topic folders for every workspace (run at startup).
+// EnsureAll creates missing topic folders for every workspace and records in
+// the history what changed while the app was closed (run at startup).
 func (s *Store) EnsureAll() error {
 	list, err := s.ListWorkspaces()
 	if err != nil {
@@ -263,7 +273,16 @@ func (s *Store) EnsureAll() error {
 		if err != nil {
 			continue
 		}
-		if err := s.ensureTopicDirs(w.ID, m.Topics); err != nil {
+		if ValidateMap(m) != nil {
+			continue // reported when the workspace is opened
+		}
+		s.mu.Lock()
+		err = s.ensureTopicDirs(w.ID, m.Topics)
+		for _, t := range m.Topics {
+			s.recordCurrent(w.ID, t.ID)
+		}
+		s.mu.Unlock()
+		if err != nil {
 			return err
 		}
 	}

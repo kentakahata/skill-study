@@ -23,6 +23,8 @@ export type LinkEdgeData = {
   /** Saved curve adjustment, from layout.json. */
   bend?: XY
   suggested: boolean
+  /** Left out by the active filter. */
+  dimmed: boolean
 }
 
 export type TopicFlowNode = Node<TopicNodeData, 'topic'>

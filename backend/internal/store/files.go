@@ -85,18 +85,22 @@ func writeAtomic(path string, data []byte) error {
 		os.Remove(tmpName)
 		return err
 	}
-	// On Windows the rename fails while another program briefly holds the file open.
-	for attempt := 0; ; attempt++ {
-		err = os.Rename(tmpName, path)
-		if err == nil || attempt == 5 {
-			break
-		}
-		time.Sleep(time.Duration(20*(attempt+1)) * time.Millisecond)
-	}
-	if err != nil {
+	if err = renameRetry(tmpName, path); err != nil {
 		os.Remove(tmpName)
 	}
 	return err
+}
+
+// renameRetry renames, insisting for a moment: on Windows it fails while
+// another program briefly holds the file open.
+func renameRetry(from, to string) error {
+	for attempt := 0; ; attempt++ {
+		err := os.Rename(from, to)
+		if err == nil || attempt == 5 {
+			return err
+		}
+		time.Sleep(time.Duration(20*(attempt+1)) * time.Millisecond)
+	}
 }
 
 // formatJSON pretty-prints raw JSON, keeping every field as received.

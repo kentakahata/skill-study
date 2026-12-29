@@ -78,6 +78,7 @@ export const LinkEdge = memo(function LinkEdge(props: EdgeProps<LinkFlowEdge>) {
           stroke: selected ? '#6d28d9' : data.suggested ? '#a78bfa' : '#60a5fa',
           strokeWidth: selected ? 2 : 1.5,
           strokeDasharray: data.suggested ? '2 4' : '5 4',
+          opacity: data.dimmed && !selected ? 0.2 : 1,
         }}
       />
       <EdgeLabelRenderer>
@@ -131,7 +132,7 @@ export const LinkEdge = memo(function LinkEdge(props: EdgeProps<LinkFlowEdge>) {
               className={`nodrag nopan absolute flex cursor-move items-center gap-1 rounded-full border bg-white px-2 py-0.5 text-[11px] whitespace-nowrap shadow-sm ${
                 data.suggested ? 'border-dashed border-violet-300 text-violet-600' : 'border-blue-100 text-blue-600'
               }`}
-              style={at()}
+              style={{ ...at(), opacity: data.dimmed ? 0.25 : 1 }}
               title={handleTitle}
               onPointerDown={startDrag}
               onDoubleClick={resetBend}
