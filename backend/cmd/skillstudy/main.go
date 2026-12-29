@@ -18,12 +18,24 @@ import (
 	"skillstudy/internal/store"
 )
 
+// desktop is set at build time (-X main.desktop=1) in the executable made by
+// windows/criar-atalho.ps1: a double click on it opens the app by itself.
+var desktop string
+
 func main() {
+	defaultLog := ""
+	if desktop != "" {
+		// Paths are relative to bin/, no matter where it was started from.
+		if exe, err := os.Executable(); err == nil {
+			_ = os.Chdir(filepath.Dir(exe))
+		}
+		defaultLog = "skillstudy.log"
+	}
 	addr := flag.String("addr", "127.0.0.1:5174", "endereço do servidor (apenas local)")
 	data := flag.String("data", "../knowledge", "pasta de conhecimento")
 	static := flag.String("static", "../frontend/dist", "pasta do frontend compilado (opcional)")
-	open := flag.Bool("open", false, "abrir no navegador; se o app já estiver aberto, só mostra a página")
-	logFile := flag.String("log", "", "gravar as mensagens neste arquivo (usado pelo atalho, que não tem janela)")
+	open := flag.Bool("open", desktop != "", "abrir no navegador; se o app já estiver aberto, só mostra a página")
+	logFile := flag.String("log", defaultLog, "gravar as mensagens neste arquivo (o executável do atalho não tem janela)")
 	flag.Parse()
 
 	url := "http://" + *addr

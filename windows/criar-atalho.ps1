@@ -35,16 +35,15 @@ try {
 Write-Host 'Compilando o servidor...'
 Push-Location (Join-Path $root 'backend')
 try {
-    # windowsgui: abre sem janela de terminal.
-    & go build -ldflags '-H=windowsgui' -o $exe ./cmd/skillstudy
+    # windowsgui: sem janela de terminal; main.desktop: abre o navegador sozinho.
+    & go build -ldflags '-H=windowsgui -X main.desktop=1' -o $exe ./cmd/skillstudy
     if ($LASTEXITCODE -ne 0) { throw 'Falha ao compilar o servidor.' }
 } finally { Pop-Location }
 
 $link = Join-Path ([Environment]::GetFolderPath('Desktop')) 'Skill Study.lnk'
 $shortcut = (New-Object -ComObject WScript.Shell).CreateShortcut($link)
 $shortcut.TargetPath = $exe
-$shortcut.Arguments = '-open -log ..\bin\skillstudy.log'
-$shortcut.WorkingDirectory = Join-Path $root 'backend' # os dados ficam em ..\knowledge
+$shortcut.WorkingDirectory = Split-Path $exe
 $shortcut.IconLocation = Join-Path $PSScriptRoot 'skill-study.ico'
 $shortcut.Description = 'Abrir o Skill Study no navegador'
 $shortcut.Save()
