@@ -212,9 +212,20 @@ function MapCanvas(props: CanvasProps) {
 
   const builtNodes = useMemo<TopicFlowNode[]>(() => {
     // In free mode, topics without a saved position (for example, added by an
-    // AI tool) are placed to the right of their parent, below their siblings.
+    // AI tool) are placed to the right of their parent, below their siblings,
+    // or in the closest free spot above or below if that one is taken.
     const placed = new Map<string, XY>()
     const nextSlot = new Map<string, number>()
+    const freeY = (id: string, x: number, wanted: number): number => {
+      const width = nodeWidth(topicsById.get(id)?.title ?? '')
+      const taken = map.topics.flatMap((t) => {
+        const p = t.id === id ? undefined : (layout.positions[t.id] ?? placed.get(t.id))
+        return p && p.x < x + width + 10 && x < p.x + nodeWidth(t.title) + 10 ? [p.y] : []
+      })
+      const isFree = (y: number) => taken.every((t) => Math.abs(t - y) >= 46)
+      const options = [wanted, ...taken.flatMap((t) => [t - 52, t + 52])].filter(isFree)
+      return options.reduce((a, b) => (Math.abs(b - wanted) < Math.abs(a - wanted) ? b : a), options[0] ?? wanted)
+    }
     const positionOf = (id: string): XY => {
       if (layout.mode !== 'free') return autoPositions[id] ?? { x: 0, y: 0 }
       if (id === DRAFT_ID && draft) return draft.position
@@ -234,9 +245,10 @@ function MapCanvas(props: CanvasProps) {
           .map((t) => layout.positions[t.id].y)
         nextSlot.set(parentId, ys.length ? Math.max(...ys) + 52 : parent.y)
       }
-      const y = nextSlot.get(parentId)!
-      nextSlot.set(parentId, y + 52)
-      const p = { x: parent.x + nodeWidth(parentTitle, !topic.parent) + 70, y }
+      const x = parent.x + nodeWidth(parentTitle, !topic.parent) + 70
+      const wanted = nextSlot.get(parentId)!
+      const p = { x, y: freeY(id, x, wanted) }
+      if (p.y === wanted) nextSlot.set(parentId, wanted + 52)
       placed.set(id, p)
       return p
     }
@@ -688,6 +700,7 @@ function MapCanvas(props: CanvasProps) {
         isValidConnection={isValidConnection}
         onNodeDragStop={onNodeDragStop}
         onNodeDoubleClick={(_e, n) => actions.startEditing(n.id)}
+        forceColorMode="light"
         connectionMode={ConnectionMode.Loose}
         connectionLineStyle={{ stroke: '#60a5fa', strokeWidth: 1.5, strokeDasharray: '5 4' }}
         deleteKeyCode={['Delete', 'Backspace']}

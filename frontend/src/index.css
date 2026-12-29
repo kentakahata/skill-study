@@ -4,6 +4,11 @@
   --font-sans: "Inter", "Segoe UI Variable", "Segoe UI", system-ui, -apple-system, sans-serif;
 }
 
+/* The app only has a light look, even when the system uses a dark theme. */
+:root {
+  color-scheme: light;
+}
+
 html,
 body,
 #root {
